@@ -488,5 +488,90 @@ class RefModApiRoutesTest(unittest.IsolatedAsyncioTestCase):
                     await self.api.refmod_preview(_FakeRequest(query={"file": bad}))
 
 
+class MediaProjectApiTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = pathlib.Path(temp.name)
+        weights = store.PROFILES["hyperflow"]["unet"][0]
+        self.api, folder_paths, nodes = _load_editor_api(
+            self.path / "models", self.path, file_lists={"diffusion_models": [weights]},
+        )
+        for patcher in (mock.patch.dict(sys.modules, {"nodes": nodes, "folder_paths": folder_paths}),
+                        mock.patch.object(self.api, "broadcast"), mock.patch.object(self.api, "ensure_watcher"),
+                        mock.patch.object(self.api, "installed_patches", return_value={})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.project = store.new_project("QA shot")
+        store.set_project(self.project, {"profile": "hyperflow", "sizes": {"draft": "small", "final": "small"}})
+        self.clip, _ = store.add_clip(self.project, {"action": "A slow glide past a blue ceramic mug.", "seconds": 2})
+        self.api.write_project("QA_shot", self.project)
+
+    def request(self, body):
+        request = _FakeRequest(body=body)
+        request.match_info = {"name": "QA_shot"}
+        request.content_type = "application/json"
+        return request
+
+    async def test_render_graph_resolves_a_saved_clip_id_and_preserves_inline_preview(self):
+        params = {"take": "t-test", "quality": "draft", "seed": 42}
+        saved = await self.api.graph(self.request(dict(params, clip=self.clip["id"])))
+        inline = await self.api.graph(self.request(dict(params, clip=self.clip, project=self.project)))
+        self.assertEqual((saved.status, inline.status), (200, 200))
+        self.assertEqual(json.loads(saved.text), json.loads(inline.text))
+        result = await self.api.graph(self.request(dict(params, clip="unknown")))
+        self.assertEqual(result.status, 400)
+        self.assertIn("no clip unknown", json.loads(result.text)["error"])
+
+    async def test_render_and_cancel_persist_pending_state_without_gpu(self):
+        payload = {"clip": self.clip["id"], "quality": "draft", "seed": 42}
+        with mock.patch.object(self.api, "queue_prompt", new=mock.AsyncMock(return_value="qa-id")) as queue:
+            response = await self.api.render(self.request(payload))
+        self.assertEqual(response.status, 200)
+        queue.assert_awaited_once()
+        job = self.api.read_project("QA_shot")["pending"][0]
+        self.assertEqual((job["id"], job["clip"], job["seed"]), ("qa-id", self.clip["id"], 42))
+        with mock.patch.object(self.api, "comfy_queue", return_value=(set(), {"qa-id"})), \
+             mock.patch.object(self.api, "comfy", new=mock.AsyncMock(return_value=(200, {}))) as comfy:
+            response = await self.api.cancel(self.request({"job": "qa-id"}))
+        self.assertEqual(response.status, 200)
+        comfy.assert_awaited_once_with("POST", "/queue", {"delete": ["qa-id"]})
+        self.assertFalse(self.api.read_project("QA_shot").get("pending"))
+
+    async def test_import_rejects_invalid_trim_and_placement_before_conversion(self):
+        source = self.path / "source.mp4"
+        source.write_bytes(b"no need to decode bad options")
+        with mock.patch.object(self.api, "normalize", new=mock.AsyncMock()) as normalize:
+            for fields, message in (
+                ({"start_seconds": "0.8", "end_seconds": "0.2"}, "after the start"),
+                ({"start_seconds": "nan"}, "non-negative"),
+                ({"start": "bad"}, "invalid literal"),
+            ):
+                with self.subTest(fields=fields):
+                    resp = await self.api.import_media(self.request(dict(fields, source={"file": source.name})))
+                    self.assertEqual(resp.status, 400)
+                    self.assertIn(message, json.loads(resp.text)["error"])
+        normalize.assert_not_awaited()
+
+    async def test_import_outside_source_has_no_leftover_and_valid_trim_still_works(self):
+        if not shutil.which("ffmpeg") and importlib.util.find_spec("imageio_ffmpeg") is None:
+            self.skipTest("ffmpeg is needed")
+        if importlib.util.find_spec("av") is None:
+            self.skipTest("PyAV is needed")
+        path = self.path / "source.mp4"
+        args = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=24:duration=1",
+                "-an", "-c:v", "libx264", str(path)]
+        await self.api.run(args)
+        base = {"source": {"file": path.name}}
+        failed = await self.api.import_media(self.request(dict(base, start_seconds=5, end_seconds=6)))
+        self.assertEqual(failed.status, 400)
+        self.assertIn("no readable video frames", json.loads(failed.text)["error"])
+        self.assertEqual(self.api.read_project("QA_shot"), self.project)
+        self.assertEqual(list((self.path / store.ROOT / "QA_shot" / "clips").iterdir()), [])
+        accepted = await self.api.import_media(self.request(dict(base, start_seconds=0.125, end_seconds=0.625)))
+        self.assertEqual(accepted.status, 200)
+        self.assertEqual(json.loads(accepted.text)["frames"], 12)
+
+
 if __name__ == "__main__":
     unittest.main()

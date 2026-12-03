@@ -1922,12 +1922,22 @@ async def restore(request):
 
 async def graph(request):
     name = request.match_info["name"]
-    body = await request.json()
     try:
-        built = store.render_graph(body["project"], store.slug(name), body["clip"], body["take"], body["quality"], body["seed"],
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("send a render graph request as an object")
+        project = body["project"] if "project" in body else read_project(name)
+        if not isinstance(project, dict):
+            raise ValueError("project must be an object")
+        clip = body["clip"]
+        if isinstance(clip, str):
+            clip = store.find_clip(project, clip)
+        if not isinstance(clip, dict):
+            raise ValueError("clip must be a clip id or object")
+        built = store.render_graph(project, store.slug(name), clip, body["take"], body["quality"], body["seed"],
                                    available_models(), installed_patches())
-    except ValueError as error:
-        raise web.HTTPBadRequest(text=str(error))
+    except (ValueError, KeyError, TypeError) as error:
+        return refused(plain(error))
     import nodes as comfy_nodes
     if store.CONTEXT_WINDOWS not in comfy_nodes.NODE_CLASS_MAPPINGS:
         # A ComfyUI from before context windows refines a long take whole, which needs far more memory.
@@ -1935,9 +1945,10 @@ async def graph(request):
     return web.json_response({"graph": own_nodes(built)})
 
 
-async def probe_file(path):
+async def probe_file(path, *, meta=None):
     """Frame count, a poster and a filmstrip for a finished render."""
-    meta = await video_info(path)
+    if meta is None:
+        meta = await video_info(path)
     frames = meta["frames"]
     poster = os.path.splitext(path)[0] + ".jpg"
     frame = max(0, min(12, frames - 1))
@@ -3870,10 +3881,10 @@ async def normalize(source, target, width, height, fit, still, seconds, start=No
         if start:
             args += ["-ss", "%.3f" % start]
         if end:
-            args += ["-t", "%.3f" % max(0.1, end - (start or 0))]
+            args += ["-t", "%.3f" % (end - (start or 0))]
         args += ["-i", source]
         try:
-            sound = await asyncio.to_thread(media.has_sound, source)
+            sound = (await asyncio.to_thread(media.video_info, source, count=False))["sound"]
         except Exception as error:  # PyAV raises its own errors for files it cannot read
             raise ValueError("could not read %s: %s" % (os.path.basename(source), error))
     if not sound:
@@ -3890,14 +3901,16 @@ async def import_media(request):
     """Bring in real footage or a picture as a clip. It sits on the timeline like a render and can be extended."""
     folder = store.slug(request.match_info["name"])
     data = read_project(folder)
-    cleanup, saved = False, None
+    saved = target = None
+    uploaded = commit_started = False
     try:
         if request.content_type.startswith("multipart/"):
             saved, original, fields = await receive_upload(request, PICTURES + VIDEOS, os.path.join(root(), folder, "incoming"))
-            cleanup = bool(saved)
+            uploaded = bool(saved)
         else:
             fields = await request.json()
-            found = fields.get("source") or {}
+            if not isinstance(fields, dict) or not isinstance(found := fields.get("source", {}), dict):
+                raise ValueError("send the video or picture in a source object")
             saved = source_path(found.get("folder", "input"), found.get("subfolder"), found.get("file"))
             original = found.get("file")
         if not saved:
@@ -3915,6 +3928,12 @@ async def import_media(request):
             return refused("no bin %s. GET the project for its bins" % fields["bin"])
         start = float(fields["start_seconds"]) if fields.get("start_seconds") not in (None, "") else None
         end = float(fields["end_seconds"]) if fields.get("end_seconds") not in (None, "") else None
+        if start is not None and (not math.isfinite(start) or start < 0):
+            return refused("the start must be a non-negative number of seconds")
+        if end is not None and (not math.isfinite(end) or end <= (start or 0)):
+            return refused("the end must be a finite time after the start")
+        place = str(fields.get("place", "true")).lower() not in ("false", "0", "no")
+        at = int(fields["start"]) if fields.get("start") not in (None, "") else None
         clip_id, take_id = store.new_id("c"), store.new_id("t")
         target = os.path.join(root(), folder, "clips", "%s_%s.mp4" % (clip_id, take_id))
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -3923,24 +3942,37 @@ async def import_media(request):
         if refined:
             width, height = store.refine_size(data)
         await normalize(saved, target, width, height, fit, extension in PICTURES, seconds, start, end)
-    except ValueError as error:
+        try:
+            meta = await asyncio.to_thread(media.video_info, target)
+        except (OSError, ValueError) as error:
+            raise ValueError("the selected range contains no readable video frames") from error
+        if not meta["frames"]:
+            return refused("the selected range contains no readable video frames")
+        info = await probe_file(target, meta=meta)
+        take = {"id": take_id, "clip": clip_id, "file": os.path.basename(target), "subfolder": "%s/%s/clips" % (store.ROOT, folder),
+                "poster": info["poster"], "frames": info["frames"], "quality": "footage", "seed": None, "source": original,
+                "size": [width, height]}
+        if info.get("strip"):
+            take["strip"] = info["strip"]
+        async with lock(folder):
+            data = read_project(folder)
+            clip, item = store.add_footage(data, fields.get("name") or os.path.splitext(original or "Footage")[0], take, at, place,
+                                           fields.get("bin") or None)
+            # The project can already reference these files if a later step of commit fails.
+            commit_started = True
+            commit(folder, data, "import", fields.get("client"))
+    except (ValueError, TypeError, OverflowError) as error:
         return refused(plain(error))
     finally:
-        if cleanup and saved and os.path.exists(saved):
+        if uploaded and os.path.exists(saved):
             os.remove(saved)
-    info = await probe_file(target)
-    take = {"id": take_id, "clip": clip_id, "file": os.path.basename(target), "subfolder": "%s/%s/clips" % (store.ROOT, folder),
-            "poster": info["poster"], "frames": info["frames"], "quality": "footage", "seed": None, "source": original,
-            "size": [width, height]}
-    if info.get("strip"):
-        take["strip"] = info["strip"]
-    place = str(fields.get("place", "true")).lower() not in ("false", "0", "no")
-    at = int(fields["start"]) if fields.get("start") not in (None, "") else None
-    async with lock(folder):
-        data = read_project(folder)
-        clip, item = store.add_footage(data, fields.get("name") or os.path.splitext(original or "Footage")[0], take, at, place,
-                                       fields.get("bin") or None)
-        commit(folder, data, "import", fields.get("client"))
+        if target and not commit_started:
+            stem = os.path.splitext(target)[0]
+            for suffix in (".mp4", ".jpg", ".strip.jpg", ".peaks.json"):
+                try:
+                    os.remove(stem + suffix)
+                except FileNotFoundError:
+                    pass
     return web.json_response({"clip": clip["id"], "item": item["id"] if item else None, "frames": info["frames"],
                               "revision": data["revision"], "project": data})
 
