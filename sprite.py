@@ -2,6 +2,7 @@
 
 import math
 import os
+import tempfile
 
 FRAMES = 39
 WIDTH, HEIGHT = 256, 384
@@ -959,14 +960,46 @@ def _render_cells(selected_by_index, order, layout, tile_w, tile_h, ref_w, ref_h
     return atlas
 
 
+def artifact_path(directory, name):
+    """A regular sprite artifact or cache entry immediately inside a trusted directory."""
+    if (not isinstance(name, str) or not name or name in (".", "..") or name.endswith((" ", "."))
+            or any(ch in '/\\:<>"|?*' or ord(ch) < 32 for ch in name)):
+        raise ValueError("Sprite artifacts must use a single file or folder name")
+    path = os.path.join(os.path.realpath(directory), name)
+    if os.path.islink(path) or os.path.normcase(os.path.realpath(path)) != os.path.normcase(path):
+        raise ValueError("Sprite artifacts cannot be symbolic links")
+    return path
+
+
+def sheet_paths(directory, stem, webp=None):
+    paths = {style: artifact_path(directory, stem + "." + style + ".png") for style in ("illustrated", "indexed")}
+    if webp:
+        if not isinstance(webp, str) or not webp.lower().endswith(".webp"):
+            raise ValueError("The sprite WebP must use a WebP file name")
+        paths["illustrated_webp"] = artifact_path(directory, webp)
+    return paths
+
+
+def save_artifact_image(image, path, format="PNG", **options):
+    """Write a checked sprite path atomically using a unique temporary sibling."""
+    path = artifact_path(os.path.dirname(path), os.path.basename(path))
+    file = tempfile.NamedTemporaryFile(dir=os.path.dirname(path), suffix=".tmp", delete=False)
+    try:
+        with file:
+            image.save(file, format=format, **options)
+        os.replace(file.name, path)
+    finally:
+        if os.path.exists(file.name):
+            os.remove(file.name)
+
+
 def save_frame_cache(folder, frames_by_index):
     """Persist lossless defringed RGBA frames beside a take so re-exports never re-decode H.264 or re-run BiRefNet."""
     os.makedirs(folder, exist_ok=True)
     saved = {}
     for idx, frame in frames_by_index.items():
         name = "f%04d.png" % int(idx)
-        path = os.path.join(folder, name)
-        frame.convert("RGBA").save(path, format="PNG")
+        save_artifact_image(frame.convert("RGBA"), artifact_path(folder, name))
         saved[int(idx)] = name
     return saved
 
@@ -987,12 +1020,12 @@ def load_frame_cache(folder, indices=None):
             return None
         out = []
         for fname in files:
-            with Image.open(os.path.join(folder, fname)) as im:
+            with Image.open(artifact_path(folder, fname)) as im:
                 out.append(im.convert("RGBA"))
         return out
     loaded = {}
     for idx in indices:
-        path = os.path.join(folder, "f%04d.png" % int(idx))
+        path = artifact_path(folder, "f%04d.png" % int(idx))
         if not os.path.isfile(path):
             return None
         with Image.open(path) as im:
@@ -1327,14 +1360,14 @@ def backup_pose_frame(cache_dir, source_index):
 
     idx = int(source_index)
     name = "f%04d.png" % idx
-    src = os.path.join(cache_dir, name)
+    src = artifact_path(cache_dir, name)
     if not os.path.isfile(src):
         raise FileNotFoundError("Cached pose frame %s is missing" % name)
-    orig_dir = os.path.join(cache_dir, "orig")
+    orig_dir = artifact_path(cache_dir, "orig")
     os.makedirs(orig_dir, exist_ok=True)
-    dst = os.path.join(orig_dir, name)
+    dst = artifact_path(orig_dir, name)
     if not os.path.isfile(dst):
-        tmp = dst + ".tmp"
+        tmp = artifact_path(orig_dir, name + ".tmp")
         shutil.copy2(src, tmp)
         os.replace(tmp, dst)
     return dst
@@ -1344,6 +1377,7 @@ def repack_take_from_cache(cache_dir, sheet, dest_dir, stem, total_frames=None):
     """Rewrite <stem>.illustrated.png and <stem>.indexed.png from frame_cache and purge stale *px* variants."""
     import fnmatch
 
+    paths = sheet_paths(dest_dir, stem, sheet.get("illustrated_webp"))
     poses, idle, total = _pose_layout_info(sheet, total_frames=total_frames)
     base_tile = validate_tile_size(sheet.get("tile_size") or sheet.get("tile") or TILE)
     canvas = sheet.get("canvas") or "portrait"
@@ -1358,19 +1392,12 @@ def repack_take_from_cache(cache_dir, sheet, dest_dir, stem, total_frames=None):
     os.makedirs(dest_dir, exist_ok=True)
     written = {}
     for style, img in (("illustrated", full), ("indexed", indexed)):
-        fname = stem + "." + style + ".png"
-        dest = os.path.join(dest_dir, fname)
-        tmp = dest + ".tmp"
-        img.save(tmp, format="PNG")
-        os.replace(tmp, dest)
-        written[style] = fname
-    webp_name = sheet.get("illustrated_webp")
-    if webp_name:
-        webp_path = os.path.join(dest_dir, webp_name)
-        if os.path.isfile(webp_path):
-            tmp = webp_path + ".tmp"
-            full.save(tmp, format="WEBP", quality=84, alpha_quality=90, method=6)
-            os.replace(tmp, webp_path)
+        dest = paths[style]
+        save_artifact_image(img, dest)
+        written[style] = os.path.basename(dest)
+    webp_path = paths.get("illustrated_webp")
+    if webp_path and os.path.isfile(webp_path):
+        save_artifact_image(full, webp_path, format="WEBP", quality=84, alpha_quality=90, method=6)
     removed = []
     pattern = stem + ".*px.*.png"
     for fname in os.listdir(dest_dir):
@@ -1392,7 +1419,7 @@ def apply_pose_alpha(cache_dir, sheet, pose_index, erase_mask=None, restore_mask
         raise ValueError("Provide erase_mask or restore_mask")
     _, source_index, orig_index = pose_source_index(sheet, pose_index, total_frames=total_frames)
     backup_pose_frame(cache_dir, source_index)
-    frame_path = os.path.join(cache_dir, "f%04d.png" % source_index)
+    frame_path = artifact_path(cache_dir, "f%04d.png" % source_index)
     with Image.open(frame_path) as im:
         rgba = im.convert("RGBA")
     arr = np.asarray(rgba, dtype=np.float32) / 255.0
@@ -1419,9 +1446,7 @@ def apply_pose_alpha(cache_dir, sheet, pose_index, erase_mask=None, restore_mask
         arr[:, :, 3] = arr[:, :, 3] * (1.0 - e)
 
     out_im = Image.fromarray((arr.clip(0.0, 1.0) * 255.0).round().astype(np.uint8), "RGBA")
-    tmp = frame_path + ".tmp"
-    out_im.save(tmp, format="PNG")
-    os.replace(tmp, frame_path)
+    save_artifact_image(out_im, frame_path)
 
     patched_map = sheet.setdefault("patched_poses", {})
     prev = patched_map.get(str(pose_index)) if isinstance(patched_map.get(str(pose_index)), dict) else {}
@@ -1440,7 +1465,7 @@ def composite_pose_repair(cache_dir, sheet, pose_index, repaired_rgba, mask_tile
 
     _, source_index, orig_index = pose_source_index(sheet, pose_index, total_frames=total_frames)
     backup_pose_frame(cache_dir, source_index)
-    frame_path = os.path.join(cache_dir, "f%04d.png" % source_index)
+    frame_path = artifact_path(cache_dir, "f%04d.png" % source_index)
     with Image.open(frame_path) as im:
         orig_im = im.convert("RGBA")
     rep_im = repaired_rgba.convert("RGBA")
@@ -1478,9 +1503,7 @@ def composite_pose_repair(cache_dir, sheet, pose_index, repaired_rgba, mask_tile
         out_u8 = np.where(w > 0.0, blended_u8, orig_u8)
         out_im = Image.fromarray(out_u8, "RGBA")
 
-    tmp = frame_path + ".tmp"
-    out_im.save(tmp, format="PNG")
-    os.replace(tmp, frame_path)
+    save_artifact_image(out_im, frame_path)
 
     patched_map = sheet.setdefault("patched_poses", {})
     prev = patched_map.get(str(pose_index)) if isinstance(patched_map.get(str(pose_index)), dict) else {}
@@ -1498,9 +1521,9 @@ def nudge_pose_frame(cache_dir, sheet, pose_index, new_source_index, new_rgba, t
     if not 0 <= new_idx < total:
         raise ValueError("new_source_index %s is out of range 0..%s" % (new_idx, total - 1))
 
-    if os.path.isfile(os.path.join(cache_dir, "f%04d.png" % source_index)):
+    if os.path.isfile(artifact_path(cache_dir, "f%04d.png" % source_index)):
         backup_pose_frame(cache_dir, source_index)
-    if new_idx != source_index and os.path.isfile(os.path.join(cache_dir, "f%04d.png" % new_idx)):
+    if new_idx != source_index and os.path.isfile(artifact_path(cache_dir, "f%04d.png" % new_idx)):
         backup_pose_frame(cache_dir, new_idx)
 
     layout = sheet["layout"]
@@ -1526,10 +1549,8 @@ def nudge_pose_frame(cache_dir, sheet, pose_index, new_source_index, new_rgba, t
         layout["start"] = new_idx
 
     os.makedirs(cache_dir, exist_ok=True)
-    dest = os.path.join(cache_dir, "f%04d.png" % new_idx)
-    tmp = dest + ".tmp"
-    new_rgba.convert("RGBA").save(tmp, format="PNG")
-    os.replace(tmp, dest)
+    dest = artifact_path(cache_dir, "f%04d.png" % new_idx)
+    save_artifact_image(new_rgba.convert("RGBA"), dest)
 
     patched_map[str(pose_index)] = meta
     return {"pose": pose_index, "source_index": new_idx, "orig_index": meta["orig_index"], "method": "nudge"}
@@ -1557,12 +1578,13 @@ def revert_pose_frame(cache_dir, sheet, pose_index, total_frames=None):
         if base_idx == 0:
             layout["start"] = int(meta["orig_start"]) if isinstance(meta, dict) and "orig_start" in meta else orig_index
 
-    orig_dir = os.path.join(cache_dir, "orig")
+    orig_dir = artifact_path(cache_dir, "orig")
     for idx in dict.fromkeys((orig_index, source_index)):
-        backup = os.path.join(orig_dir, "f%04d.png" % int(idx))
-        target = os.path.join(cache_dir, "f%04d.png" % int(idx))
+        name = "f%04d.png" % int(idx)
+        backup = artifact_path(orig_dir, name)
+        target = artifact_path(cache_dir, name)
         if os.path.isfile(backup):
-            tmp = target + ".tmp"
+            tmp = artifact_path(cache_dir, name + ".tmp")
             shutil.copy2(backup, tmp)
             os.replace(tmp, target)
 

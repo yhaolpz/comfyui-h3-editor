@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 import archive
 import project as project_module
@@ -129,6 +130,43 @@ class ArchiveTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(opened, "project.json")))     # the server commits it, retargeted
         moved = project_module.retarget(data, "Demo", "Opened")
         self.assertEqual(moved["clips"][0]["takes"][0]["subfolder"], "%s/Opened/clips" % ROOT)
+        with self.assertRaises(FileExistsError):
+            archive.unpack(target, opened)
+        self.assertTrue(os.path.isfile(os.path.join(opened, "clips", "ca_t2_00001_.mp4")))
+        other, _ = archive.unpack(target, os.path.join(self.tmp, "Opened_2"))
+        self.assertEqual(other, read_manifest)
+
+    def test_archive_and_project_copy_keep_regular_files(self):
+        picture = os.path.join(self.base, "assets", "pic.png")
+        try:
+            os.symlink(picture, os.path.join(self.base, "assets", "picture-alias.png"))
+            os.symlink(os.path.dirname(picture), os.path.join(self.base, "asset-alias"), target_is_directory=True)
+        except OSError as error:
+            self.skipTest("Cannot create a symbolic link: %s" % error)
+        target = os.path.join(self.tmp, "demo.zip")
+        archive.pack(self.base, ROOT, "Demo", self.data, "all", target)
+        with zipfile.ZipFile(target) as zipped:
+            self.assertIn("files/assets/pic.png", zipped.namelist())
+            self.assertFalse(any("alias" in member for member in zipped.namelist()))
+        copied = os.path.join(self.tmp, "Copy")
+        archive.copy_project(self.base, copied)
+        self.assertTrue(os.path.isfile(os.path.join(copied, "assets", "pic.png")))
+        self.assertFalse(os.path.lexists(os.path.join(copied, "assets", "picture-alias.png")))
+        self.assertFalse(os.path.lexists(os.path.join(copied, "asset-alias")))
+        self.assertFalse(os.path.exists(os.path.join(copied, "history")))
+
+    def test_metadata_and_member_limits_are_checked_before_extracting(self):
+        good_zip = self.zip_with([("files/clips/normal.mp4", "video")])
+        destination = os.path.join(self.tmp, "OverLimit")
+        for key in ("manifest.json", "project.json"):
+            with self.subTest(key=key), mock.patch.dict(archive.METADATA_LIMITS, {key: 1}):
+                with self.assertRaisesRegex(archive.ArchiveError, "is too large"):
+                    archive.unpack(good_zip, destination)
+                self.assertFalse(os.path.exists(destination))
+        with mock.patch.object(archive, "MAX_MEMBERS", 2):
+            with self.assertRaisesRegex(archive.ArchiveError, "too many files"):
+                archive.unpack(good_zip, destination)
+        self.assertFalse(os.path.exists(destination))
 
     def zip_with(self, members, manifest=None):
         target = os.path.join(self.tmp, "bad.zip")

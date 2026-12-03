@@ -174,6 +174,26 @@ class SpriteFixApiTest(unittest.IsolatedAsyncioTestCase):
             {"folder_paths": self.folder_paths, "nodes": self.comfy_nodes, "server": self.server},
         )
 
+    def test_sprite_artifacts_stay_in_the_current_project(self):
+        current = "%s/%s/clips" % (store.ROOT, self.folder)
+        other = "%s/other_sprites/clips" % store.ROOT
+        with self._run_with_stubs():
+            self.assertEqual(self.api._sprite_take_directory(self.folder, {"subfolder": current}),
+                             os.path.realpath(self.clips_dir))
+            with self.assertRaisesRegex(ValueError, "inside the current project"):
+                self.api._sprite_take_directory(self.folder, {"subfolder": other})
+
+    def test_linked_sprite_artifacts_are_refused(self):
+        image = pathlib.Path(self.clips_dir) / (self.sheet_stem + ".illustrated.png")
+        link = image.with_name("linked.illustrated.png")
+        try:
+            link.symlink_to(image)
+        except OSError as error:
+            self.skipTest("Cannot create a symbolic link: %s" % error)
+        with self.assertRaisesRegex(ValueError, "symbolic links"):
+            sprite.sheet_paths(self.clips_dir, "linked")
+        self.assertTrue(image.is_file())
+
     def _create_sprite_project(self, with_cache=True, with_video=True, cutout="background key"):
         sub = f"{store.ROOT}/{self.folder}/clips"
         self.clip_id = "c1"

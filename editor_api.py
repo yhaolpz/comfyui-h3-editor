@@ -939,6 +939,20 @@ def project_titles(names, cards=None):
     return {name: cards[name]["name"] or name.replace("_", " ") for name in names}
 
 
+def transfer_directory(folder):
+    base = os.path.realpath(folder_paths.get_output_directory())
+    projects = archive.project_directory(os.path.join(base, store.ROOT))
+    return archive.project_directory(os.path.join(projects, folder))
+
+
+def transfer_project_data(directory, folder):
+    try:
+        with archive.open_project_file(directory, "project.json") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        raise web.HTTPNotFound(text="no project named %s" % folder) from None
+
+
 async def rename(request):
     """Give a project another name. Its folder, and so every path to its files, stays as it is."""
     folder = store.slug(request.match_info["name"])
@@ -959,22 +973,23 @@ async def duplicate(request):
     """A copy of a project with its clips, takes and pictures, in a folder of its own."""
     folder = store.slug(request.match_info["name"])
     body = await request.json() if request.can_read_body else {}
-    data = read_project(folder)
-    names = project_folders()
     try:
-        title = store.clean_title(body["name"]) if body.get("name") else store.copy_name(data.get("name") or folder, names)
-        made = store.slug(title)
-    except ValueError as error:
-        return refused(plain(error))
-    if made.lower() in {n.lower() for n in names} or os.path.exists(os.path.join(root(), made)):
+        source = transfer_directory(folder)
+        async with lock(folder):
+            data = transfer_project_data(source, folder)
+            names = project_folders()
+            title = store.clean_title(body["name"]) if body.get("name") else store.copy_name(data.get("name") or folder, names)
+            made = store.slug(title)
+            target = transfer_directory(made)
+            if made.lower() in {n.lower() for n in names} or os.path.exists(target):
+                return refused("there is already a project called %s" % title, 409)
+            copied = store.retarget(data, folder, made)
+            # Renders can be large, so the copy runs off the server's loop. Its history starts afresh.
+            await asyncio.to_thread(archive.copy_project, source, target)
+    except FileExistsError:
         return refused("there is already a project called %s" % title, 409)
-    async with lock(folder):
-        data = read_project(folder)
-        source, target = os.path.join(root(), folder), os.path.join(root(), made)
-        # Renders can be large, so the copy runs off the server's loop. Its history starts afresh.
-        await asyncio.get_running_loop().run_in_executor(
-            None, lambda: shutil.copytree(source, target, ignore=shutil.ignore_patterns("history", "*.tmp", "project.json")))
-    copied = store.retarget(data, folder, made)
+    except (OSError, ValueError) as error:
+        return refused(plain(error))
     copied["name"] = title
     copied["pending"] = []
     copied.pop("revision", None)
@@ -988,8 +1003,8 @@ KEEP_FREE = 2 * 1024 ** 3  # an opened project never leaves the disk with less t
 
 
 def spool(suffix):
-    folder = os.path.join(root(), PACKING)
-    os.makedirs(folder, exist_ok=True)
+    folder = transfer_directory(PACKING)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
     return os.path.join(folder, uuid.uuid4().hex + suffix)
 
 
@@ -1006,16 +1021,17 @@ async def archive_project(request):
     anything is made. With ?keep= it makes the zip and sends it. See archive.py for what each level holds.
     """
     folder = store.slug(request.match_info["name"])
-    data = read_project(folder)
-    base = os.path.join(root(), folder)
     keep = request.query.get("keep")
-    if not keep:
-        levels = await asyncio.to_thread(archive.measure, base, store.ROOT, folder, data)
-        return web.json_response({"name": data.get("name") or folder, "levels": levels, "release": pack_version()})
-    if keep not in archive.LEVELS:
+    if keep and keep not in archive.LEVELS:
         return refused("keep is one of %s" % ", ".join(archive.LEVELS))
-    target = spool(".zip")
+    target = None
     try:
+        base = transfer_directory(folder)
+        data = transfer_project_data(base, folder)
+        if not keep:
+            levels = await asyncio.to_thread(archive.measure, base, store.ROOT, folder, data)
+            return web.json_response({"name": data.get("name") or folder, "levels": levels, "release": pack_version()})
+        target = spool(".zip")
         # A project can be gigabytes: the zip is made on disk, off the server's loop, and sent in pieces.
         await asyncio.to_thread(archive.pack, base, store.ROOT, folder, data, keep, target, pack_version())
         response = web.StreamResponse(headers={
@@ -1024,7 +1040,7 @@ async def archive_project(request):
             "Content-Length": str(os.path.getsize(target)),
         })
         await response.prepare(request)
-        with open(target, "rb") as f:
+        with archive.open_project_file(os.path.dirname(target), os.path.basename(target)) as f:
             while True:
                 chunk = await asyncio.to_thread(f.read, 1 << 20)
                 if not chunk:
@@ -1032,11 +1048,14 @@ async def archive_project(request):
                 await response.write(chunk)
         await response.write_eof()
         return response
+    except archive.ArchiveError as error:
+        return refused(error)
     finally:
-        try:
-            os.remove(target)
-        except OSError:
-            pass
+        if target:
+            try:
+                os.remove(target)
+            except OSError:
+                pass
 
 
 async def open_project(request):
@@ -1046,16 +1065,19 @@ async def open_project(request):
     project takes the name it had, or that name with a number when a project has it already.
     """
     # The zip and the project it opens into both need room: an upload stops before the disk would fill.
-    free = shutil.disk_usage(root()).free
+    try:
+        upload = spool(".upload.zip")
+    except archive.ArchiveError as error:
+        return refused(error)
+    free = shutil.disk_usage(os.path.dirname(upload)).free
     most = max(0, (free - KEEP_FREE) // 2)
     declared = request.content_length
     if declared is not None and declared > most:
         return refused("the zip is %.1f GB, and this disk has room to open %.1f GB (%.1f GB free)"
                        % (declared / 1e9, most / 1e9, free / 1e9), 413)
-    upload = spool(".upload.zip")
     try:
         size = 0
-        with open(upload, "wb") as f:
+        with open(upload, "xb") as f:
             async for chunk in request.content.iter_chunked(1 << 20):
                 size += len(chunk)
                 if size > most:
@@ -1064,18 +1086,20 @@ async def open_project(request):
         if not size:
             return refused("send the project's zip as the body of the request")
         try:
-            manifest, _ = await asyncio.to_thread(archive.read, upload)
+            manifest, data = await asyncio.to_thread(archive.read, upload)
             title = archive.free_name(store.clean_title(manifest.get("name") or "Opened project"), project_folders(), store.slug)
             made = store.slug(title)
-            manifest, data = await asyncio.to_thread(archive.unpack, upload, os.path.join(root(), made))
-        except (archive.ArchiveError, ValueError) as error:
+            opened = store.retarget(data, store.slug(manifest.get("folder") or made), made)
+            opened["name"] = title
+            opened["pending"] = []
+            opened.pop("revision", None)
+            # Imported model patches stay off until the project's owner enables them.
+            rested = store.rest_patches(opened)
+            await asyncio.to_thread(archive.unpack, upload, transfer_directory(made))
+        except FileExistsError:
+            return refused("that project already exists, try opening it again", 409)
+        except (OSError, ValueError, TypeError, KeyError) as error:
             return refused(plain(error))
-        opened = store.retarget(data, store.slug(manifest.get("folder") or made), made)
-        opened["name"] = title
-        opened["pending"] = []
-        opened.pop("revision", None)
-        # A zip can come from anyone. Its model patches wait, switched off, for whoever opened it to tick them.
-        rested = store.rest_patches(opened)
         async with lock(made):
             commit(made, opened, "open", request.query.get("client"))
         have = {name.lower() for name in lora_files()}
@@ -2156,23 +2180,24 @@ def sprite_export_fps(body):
     return fps
 
 
-async def make_sprite_export(take, variant, folder, stem, names, export_24fps):
+async def make_sprite_export(name, take, variant, stem, names, export_24fps):
     """Repack a sprite take. Reuses lossless cached RGBA frames when present; falls back to ComfyUI otherwise."""
     from server import PromptServer
 
     sheet = take["sprite"]
+    folder = variant["subfolder"]
     poses = sheet.get("source_poses", sheet["poses"])
     tile_w, tile_h = store.sprite.validate_tile_size(variant.get("tile_size") or variant["tile"])
     total_frames = int(take.get("frames") or sheet.get("frames") or store.sprite.FRAMES)
     canvas = sheet.get("canvas") or "portrait"
     idle = sheet["poses"] == 2 * poses - 2
+    source_dir = _sprite_take_directory(name, take)
+    dest_dir = _sprite_take_directory(name, {})
+    destinations = {style: store.sprite.artifact_path(dest_dir, filename) for style, filename in names.items()}
     cache_name = sheet.get("frame_cache")
     if cache_name:
-        try:
-            cache_path = output_path(take.get("subfolder"), cache_name)
-        except web.HTTPException:
-            cache_path = None
-        if cache_path and os.path.isdir(cache_path):
+        cache_path = store.sprite.artifact_path(source_dir, cache_name)
+        if os.path.isdir(cache_path):
             rendered = await asyncio.to_thread(
                 store.sprite.export_from_cache,
                 cache_path, sheet["layout"], poses, (tile_w, tile_h),
@@ -2182,11 +2207,8 @@ async def make_sprite_export(take, variant, folder, stem, names, export_24fps):
             if rendered is not None:
                 full, indexed = rendered
                 for style, img in (("illustrated", full), ("indexed", indexed)):
-                    dest = output_path(folder, names[style])
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    tmp = dest + ".tmp"
-                    await asyncio.to_thread(img.save, tmp, format="PNG")
-                    os.replace(tmp, dest)
+                    os.makedirs(dest_dir, exist_ok=True)
+                    await asyncio.to_thread(store.sprite.save_artifact_image, img, destinations[style])
                 return
 
     prefix = stem + ".partial-" + uuid.uuid4().hex
@@ -2201,7 +2223,7 @@ async def make_sprite_export(take, variant, folder, stem, names, export_24fps):
         sheet_inputs["alpha"] = "hard"
     depth = store.sprite.depth_model(available_models()) if sheet.get("depth") else None
     graph = {"1": {"class_type": "H3LoadClip", "inputs": {
-        "file": "/".join(filter(None, (take.get("subfolder"), take["file"]))), "first": 0,
+        "file": _project_rel_path(name, store.sprite.artifact_path(source_dir, take["file"])), "first": 0,
         "last": total_frames, "frames_only": True}},
         "2": {"class_type": "H3SpriteSheet", "inputs": sheet_inputs}}
     if sheet.get("cutout") == "foreground model":
@@ -2213,7 +2235,7 @@ async def make_sprite_export(take, variant, folder, stem, names, export_24fps):
     if depth:
         more, graph["2"]["inputs"]["depth"] = store.sprite.depth_nodes(depth, ["1", 0], 4)
         graph.update(more)
-    temporary = {style: output_path(folder, prefix + "." + style + ".png") for style in names}
+    temporary = {style: store.sprite.artifact_path(dest_dir, prefix + "." + style + ".png") for style in names}
     try:
         job = await queue_prompt(graph)
         queue = PromptServer.instance.prompt_queue
@@ -2232,7 +2254,7 @@ async def make_sprite_export(take, variant, folder, stem, names, export_24fps):
                 or not all(os.path.isfile(p) for p in temporary.values())):
             raise Refused("The export did not produce both PNGs with the requested timing and size.")
         for style, path in temporary.items():
-            os.replace(path, output_path(folder, names[style]))
+            os.replace(path, destinations[style])
     finally:
         for path in temporary.values():
             if os.path.isfile(path):
@@ -2264,13 +2286,18 @@ async def sprite_export(request):
 
 async def sized_sprite(name, take, tile, fps=None):
     sheet = take["sprite"]
+    source_dir = _sprite_take_directory(name, take)
+    movie_path = store.sprite.artifact_path(source_dir, take["file"])
     tile_w, tile_h = store.sprite.validate_tile_size(tile)
     base_size = tuple(sheet.get("tile_size") or (sheet["tile"], sheet["tile"]))
     if (tile_w, tile_h) == base_size and fps is None:
-        return dict(sheet, subfolder=take["subfolder"])
+        for key in ("illustrated", "indexed", "illustrated_webp"):
+            if sheet.get(key):
+                store.sprite.artifact_path(source_dir, sheet[key])
+        return dict(sheet, subfolder=_sprite_take_subfolder(name, take))
     folder = "%s/%s/clips" % (store.ROOT, name)
     size_tag = "%dpx" % tile_w if tile_w == tile_h else "%dx%dpx" % (tile_w, tile_h)
-    stem = os.path.splitext(os.path.basename(take["file"]))[0] + "." + size_tag
+    stem = os.path.splitext(os.path.basename(movie_path))[0] + "." + size_tag
     if fps is not None:
         stem += ".24fps"
     rev = int(sheet.get("rev") or 0)
@@ -2281,13 +2308,14 @@ async def sized_sprite(name, take, tile, fps=None):
                    pivot=[sheet["pivot"][0] * tile_w // base_size[0], sheet["pivot"][1] * tile_h // base_size[1]])
     if fps is not None:
         variant.update(fps=fps, poses=round(sheet["poses"] * fps / sheet["fps"]))
-    if not all(os.path.isfile(output_path(folder, file)) for file in names.values()):
-        has_cache = bool(sheet.get("frame_cache")) and os.path.isdir(output_path(take.get("subfolder"), sheet["frame_cache"]))
-        if not has_cache and not os.path.isfile(output_path(take.get("subfolder"), take["file"])):
+    dest_dir = _sprite_take_directory(name, {})
+    if not all(os.path.isfile(store.sprite.artifact_path(dest_dir, file)) for file in names.values()):
+        has_cache = bool(sheet.get("frame_cache")) and os.path.isdir(store.sprite.artifact_path(source_dir, sheet["frame_cache"]))
+        if not has_cache and not os.path.isfile(movie_path):
             raise FileNotFoundError("The source movie for this take is missing.")
         key = (folder, stem)
         if key not in SPRITE_EXPORTS:
-            task = asyncio.create_task(make_sprite_export(take, variant, folder, stem, names, fps is not None))
+            task = asyncio.create_task(make_sprite_export(name, take, variant, stem, names, fps is not None))
             SPRITE_EXPORTS[key] = task
             task.add_done_callback(lambda _: SPRITE_EXPORTS.pop(key, None))
         await asyncio.shield(SPRITE_EXPORTS[key])
@@ -2340,7 +2368,8 @@ async def sprite_atlas(request):
             if expected != key[1]:
                 raise ValueError("The selected take faces a different direction.")
             sheet = await sized_sprite(name, take, (tile_w, tile_h), fps)
-            rows.append(("_".join(key), output_path(sheet["subfolder"], sheet[style]), sheet,
+            render_dir = _sprite_take_directory(name, sheet)
+            rows.append(("_".join(key), store.sprite.artifact_path(render_dir, sheet[style]), sheet,
                          dict(clip=clip["id"], take=take["id"], seed=take.get("seed"), source_direction=facing, mirrored=mirror)))
         archive_bytes = await asyncio.to_thread(store.sprite.pack_atlas, rows, (tile_w, tile_h), style, include_webp=include_webp)
     except (Refused, OSError, ValueError, KeyError, TypeError) as error:
@@ -2375,17 +2404,18 @@ async def sprite_self_pin(request):
     frames = None
     total_frames = int(take.get("frames") or sheet.get("frames") or store.sprite.FRAMES)
     cache_name = sheet.get("frame_cache")
-    if cache_name:
-        try:
-            cache_path = output_path(take.get("subfolder"), cache_name)
-        except web.HTTPException:
-            cache_path = None
-        if cache_path and os.path.isdir(cache_path):
-            frames = await asyncio.to_thread(store.sprite.load_frame_cache, cache_path)
+    try:
+        source_dir = _sprite_take_directory(name, take)
+        if cache_name:
+            cache_path = store.sprite.artifact_path(source_dir, cache_name)
+            if os.path.isdir(cache_path):
+                frames = await asyncio.to_thread(store.sprite.load_frame_cache, cache_path)
+        source = store.sprite.artifact_path(source_dir, take["file"])
+    except ValueError as error:
+        return refused(error)
 
     # The cached poses are cutouts, which any backdrop can take; the movie's frames stand on the take's backdrop.
     if not frames or len(frames) < 2:
-        source = output_path(take.get("subfolder"), take["file"])
         if os.path.isfile(source):
             with tempfile.TemporaryDirectory() as tmp:
                 pattern = os.path.join(tmp, "f_%04d.png")
@@ -2439,6 +2469,23 @@ def _sprite_take_subfolder(folder, take):
     return take.get("subfolder") or ("%s/%s/clips" % (store.ROOT, folder))
 
 
+def _sprite_take_directory(folder, take):
+    """Keep sprite file operations inside this project's real directory."""
+    base = os.path.realpath(folder_paths.get_output_directory())
+    project = os.path.join(base, store.ROOT, store.slug(folder))
+    subfolder = _sprite_take_subfolder(folder, take)
+    if not isinstance(subfolder, str):
+        raise ValueError("The sprite directory must be inside the current project")
+    subfolder = subfolder.replace("\\", os.sep).replace("/", os.sep)
+    if os.path.isabs(subfolder) or os.path.splitdrive(subfolder)[0]:
+        raise ValueError("The sprite directory must be inside the current project")
+    directory = os.path.abspath(os.path.join(base, subfolder))
+    if (not os.path.normcase(directory).startswith(os.path.normcase(project) + os.sep)
+            or os.path.normcase(os.path.realpath(directory)) != os.path.normcase(directory)):
+        raise ValueError("The sprite directory must be inside the current project without links")
+    return directory
+
+
 def _sprite_sheet_stem(take):
     sheet = take.get("sprite") or {}
     illustrated = sheet.get("illustrated")
@@ -2451,8 +2498,8 @@ def _sprite_raw_video_path(folder, take):
     if not take or not take.get("file"):
         return None
     try:
-        path = output_path(_sprite_take_subfolder(folder, take), take["file"])
-    except web.HTTPException:
+        path = store.sprite.artifact_path(_sprite_take_directory(folder, take), take["file"])
+    except ValueError:
         return None
     return path if os.path.isfile(path) else None
 
@@ -2522,7 +2569,9 @@ async def _ensure_frame_cache(folder, take):
     from PIL import Image
 
     sheet = take["sprite"]
-    sub = _sprite_take_subfolder(folder, take)
+    take_dir = _sprite_take_directory(folder, take)
+    store.sprite.artifact_path(take_dir, take["file"])
+    store.sprite.sheet_paths(take_dir, _sprite_sheet_stem(take), sheet.get("illustrated_webp"))
     total_frames = _sprite_total_frames(take)
     poses = int(sheet.get("source_poses") or sheet.get("poses") or 7)
     idle = int(sheet.get("poses") or poses) == 2 * poses - 2
@@ -2530,8 +2579,8 @@ async def _ensure_frame_cache(folder, take):
     needed = list(dict.fromkeys(order))
 
     cache_name = sheet.get("frame_cache") or (_sprite_sheet_stem(take) + ".frames")
-    cache_dir = output_path(sub, cache_name)
-    missing = [idx for idx in needed if not os.path.isfile(os.path.join(cache_dir, "f%04d.png" % int(idx)))]
+    cache_dir = store.sprite.artifact_path(take_dir, cache_name)
+    missing = [idx for idx in needed if not os.path.isfile(store.sprite.artifact_path(cache_dir, "f%04d.png" % int(idx)))]
     if not missing and os.path.isdir(cache_dir):
         if sheet.get("frame_cache") != cache_name:
             sheet["frame_cache"] = cache_name
@@ -2620,9 +2669,9 @@ async def _repack_sprite_take(folder, cache_dir, take, total_frames):
     import fnmatch
 
     sheet = take["sprite"]
-    sub = _sprite_take_subfolder(folder, take)
-    dest_dir = output_path(sub, "")
+    dest_dir = _sprite_take_directory(folder, take)
     sheet_stem = _sprite_sheet_stem(take)
+    movie_path = store.sprite.artifact_path(dest_dir, take["file"])
     repacked = await asyncio.to_thread(
         store.sprite.repack_take_from_cache,
         cache_dir, sheet, dest_dir, sheet_stem, total_frames=total_frames,
@@ -2631,8 +2680,8 @@ async def _repack_sprite_take(folder, cache_dir, take, total_frames):
     sheet["indexed"] = repacked["indexed"]
 
     # Also purge any resized variants named after take['file'] (e.g. SaveVideo's _00001_ suffix).
-    take_stem = os.path.splitext(os.path.basename(take["file"]))[0] if take.get("file") else ""
-    clips_dir = output_path("%s/%s/clips" % (store.ROOT, folder), "")
+    take_stem = os.path.splitext(os.path.basename(movie_path))[0]
+    clips_dir = _sprite_take_directory(folder, {})
     for directory in dict.fromkeys((dest_dir, clips_dir)):
         if not take_stem or not os.path.isdir(directory):
             continue
@@ -2859,7 +2908,7 @@ async def sprite_fix_ai(request):
     saved_path = None
     try:
         cache_dir, cache_name = await _ensure_frame_cache(folder, take)
-        frame_path = os.path.join(cache_dir, "f%04d.png" % int(source_index))
+        frame_path = store.sprite.artifact_path(cache_dir, "f%04d.png" % int(source_index))
         if os.path.isfile(frame_path):
             with Image.open(frame_path) as im:
                 frame_size = im.size
