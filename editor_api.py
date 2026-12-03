@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -11,11 +12,15 @@ import subprocess
 import sys
 import time
 import uuid
+from urllib import error as url_error, request as url_request
+from urllib.parse import quote
 
 from aiohttp import web
 
 import folder_paths
 
+from . import ahab_native_queue
+from . import ahab_writer
 from . import archive
 from . import hold_cache
 from . import fetch
@@ -33,6 +38,10 @@ from . import project as store
 from .policy import editor_id, group_by_model
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "editor")
+
+
+def managed_native_workflows():
+    return os.environ.get("AHAB_EDITOR_NATIVE_WORKFLOWS") == "1"
 
 
 def root():
@@ -428,6 +437,11 @@ def available_models():
     for kind in ("diffusion_models", "unet_gguf", "loras", "latent_upscale_models", "text_encoders", "clip", "vae"):
         if kind in folder_paths.folder_names_and_paths:
             names.update(folder_paths.get_filename_list(kind))
+    if managed_native_workflows():
+        names.update("node:" + name for name in (native_queue_nodes() if shared_native_queue()
+                                                 else comfy_nodes.NODE_CLASS_MAPPINGS))
+        if "vae_approx" in folder_paths.folder_names_and_paths:
+            names.update(folder_paths.get_filename_list("vae_approx"))
     if all(name in comfy_nodes.NODE_CLASS_MAPPINGS for name in store.SAM3_NODES):
         names.add("sam3-nodes")
     if all(name in comfy_nodes.NODE_CLASS_MAPPINGS for name in store.MOTION_NODES):
@@ -516,6 +530,9 @@ def _annotate_setup_rows(status, plan):
 
 def setup_report():
     available = available_models()
+    if managed_native_workflows():
+        profiles = store.profile_status(available)
+        return {"managed_workflow": True, "profiles": profiles, "files": [], "missing": [], "job": None}
     status = store.setup_status(available)
     plan = setup_plan(status, store.SETUP_FILES)
     return _annotate_setup_rows(status, plan)
@@ -546,6 +563,8 @@ async def model_setup(request):
 
 async def model_setup_download(request):
     """Download the missing setup files into their folders. Takes no body: the server's own list says what and where."""
+    if managed_native_workflows():
+        return refused("工作台使用实例内置的工作流和权重。", 409)
     status = store.setup_status(available_models())
     plan = setup_plan(status, store.SETUP_FILES)
     if not plan:
@@ -570,6 +589,8 @@ async def model_setup_cancel(request):
 
 async def motion_model_setup(request):
     """Optional motion transfer models (replace, pose, sharp): installed status, sizes and active download."""
+    if managed_native_workflows():
+        return refused("当前工作台使用内置视频生成工作流。", 409)
     raw = request.query.get("groups")
     groups = [g.strip() for g in raw.split(",") if g.strip()] if raw else None
     try:
@@ -580,6 +601,8 @@ async def motion_model_setup(request):
 
 async def motion_model_download(request):
     """Download missing optional motion models for the chosen group(s) from Hugging Face."""
+    if managed_native_workflows():
+        return refused("当前工作台使用内置视频生成工作流。", 409)
     try:
         body = await request.json() if request.can_read_body else {}
     except ValueError:
@@ -1169,6 +1192,11 @@ async def projects(request):
     names = project_folders()
     available = available_models()
     cards = project_cards(names)
+    if managed_native_workflows():
+        return web.json_response({"projects": names, "titles": project_titles(names, cards), "cards": cards,
+                                  "profiles": store.profile_status(available), "catalog": read_catalog(),
+                                  "managed_writer": writer_capabilities() if shared_native_queue() else None,
+                                  "sizes": store.size_choices(), "release": pack_version()})
     return web.json_response({"projects": names, "titles": project_titles(names, cards), "cards": cards, "profiles": store.profile_status(available),
                               "motion": store.motion_status(available),
                               "finals": store.finals_status(available),
@@ -1934,8 +1962,10 @@ async def graph(request):
             clip = store.find_clip(project, clip)
         if not isinstance(clip, dict):
             raise ValueError("clip must be a clip id or object")
-        built = store.render_graph(project, store.slug(name), clip, body["take"], body["quality"], body["seed"],
-                                   available_models(), installed_patches())
+        folder = store.slug(name)
+        anchor = await continuation_asset(project, folder, clip)
+        built = store.render_graph(project, folder, clip, body["take"], body["quality"], body["seed"],
+                                   available_models(), installed_patches(), continuation_frame=anchor)
     except (ValueError, KeyError, TypeError) as error:
         return refused(plain(error))
     import nodes as comfy_nodes
@@ -1975,11 +2005,18 @@ class Refused(Exception):
     pass
 
 
+class QueueUnavailable(Refused):
+    pass
+
+
 def plain(error):
     return str(error).strip("'\"")
 
 
 def comfy_base():
+    if shared_native_queue():
+        return "http://127.0.0.1:%d" % int(os.environ.get("AHAB_EDITOR_MAIN_PORT", "8188"))
+
     from comfy.cli_args import args
 
     host = (args.listen or "127.0.0.1").split(",")[0].strip()
@@ -1994,14 +2031,51 @@ def comfy_base():
 async def comfy(method, path, body=None):
     import aiohttp
 
-    async with aiohttp.ClientSession() as session:
-        async with session.request(method, comfy_base() + path, json=body, ssl=False) as response:
-            text = await response.text()
-            try:
-                data = json.loads(text) if text else None
-            except ValueError:
-                data = {"error": {"message": text[:300]}}
-            return response.status, data
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.request(method, comfy_base() + path, json=body, ssl=False,
+                                       allow_redirects=False) as response:
+                text = await response.text()
+                try:
+                    data = json.loads(text) if text else None
+                except ValueError:
+                    data = {"error": {"message": text[:300]}}
+                return response.status, data
+    except (aiohttp.ClientError, TimeoutError) as error:
+        raise QueueUnavailable("暂时无法连接 ComfyUI 队列。") from error
+
+
+def shared_native_queue():
+    return managed_native_workflows() and os.environ.get("AHAB_EDITOR_SHARED_QUEUE") == "1"
+
+
+def native_queue_paths():
+    return os.environ["AHAB_EDITOR_MAIN_TEMP"], os.environ["AHAB_EDITOR_MAIN_OUTPUT"]
+
+
+def native_queue_read(path):
+    try:
+        with url_request.urlopen(comfy_base() + path, timeout=2) as response:
+            data = json.load(response)
+        if not isinstance(data, dict):
+            raise ValueError("invalid queue data")
+        return data
+    except (url_error.URLError, OSError, ValueError) as error:
+        raise QueueUnavailable("暂时无法读取主 ComfyUI 队列。") from error
+
+
+NATIVE_QUEUE_NODES = {"expires": 0, "names": ()}
+
+
+def native_queue_nodes():
+    if time.monotonic() < NATIVE_QUEUE_NODES["expires"]:
+        return NATIVE_QUEUE_NODES["names"]
+    try:
+        names = tuple(native_queue_read("/object_info"))
+    except QueueUnavailable:
+        return NATIVE_QUEUE_NODES["names"] or ("unavailable",)
+    NATIVE_QUEUE_NODES.update(expires=time.monotonic() + 30, names=names)
+    return names
 
 
 def own_nodes(graph):
@@ -2019,10 +2093,18 @@ def own_nodes(graph):
     return out
 
 
-async def queue_prompt(graph, client_id=None):
+async def queue_prompt(graph, client_id=None, prompt_id=None):
     from . import nodes
 
-    graph = own_nodes(graph)
+    if shared_native_queue() and not prompt_id:
+        raise Refused("当前编辑器只提交接入主队列的视频工作流。")
+    if not shared_native_queue():
+        graph = own_nodes(graph)
+    if managed_native_workflows():
+        for node in graph.values():
+            model = node.get("inputs", {}).get("unet_name", "")
+            if "hyperflow" in node["class_type"].lower() or "hyperflow" in str(model).lower():
+                raise Refused("当前工作台未启用 HyperFlow。")
 
     # Only a .gguf needs the gguf package. The INT8 safetensors load without it.
     if nodes.HYPERFLOW_MISSING and any(
@@ -2031,10 +2113,14 @@ async def queue_prompt(graph, client_id=None):
     ):
         raise Refused(nodes.HYPERFLOW_MISSING)
     payload = {"prompt": graph}
+    if prompt_id:
+        payload["prompt_id"] = prompt_id
     if client_id:
         payload["client_id"] = client_id
     status, data = await comfy("POST", "/prompt", payload)
-    data = data or {}
+    data = data if isinstance(data, dict) else {}
+    if prompt_id and (status >= 500 or (status == 200 and data.get("prompt_id") != prompt_id)):
+        raise QueueUnavailable("提交回执暂时不可用，正在向主 ComfyUI 队列核对。")
     if status != 200 or not data.get("prompt_id"):
         error = data.get("error") or {}
         message = (error.get("message") if isinstance(error, dict) else str(error)) or "ComfyUI refused the render"
@@ -2047,11 +2133,243 @@ async def queue_prompt(graph, client_id=None):
     return data["prompt_id"]
 
 
-def comfy_queue():
+def raw_comfy_queue():
+    if shared_native_queue():
+        data = native_queue_read("/queue")
+        if not all(isinstance(data.get(key), list) for key in ("queue_running", "queue_pending")):
+            raise QueueUnavailable("主 ComfyUI 返回了无效的队列状态。")
+        return data["queue_running"], data["queue_pending"]
     from server import PromptServer
 
-    running, queued = PromptServer.instance.prompt_queue.get_current_queue()
+    return PromptServer.instance.prompt_queue.get_current_queue()
+
+
+def comfy_queue():
+    running, queued = raw_comfy_queue()
     return {entry[1] for entry in running}, {entry[1] for entry in queued}
+
+
+def native_history(prompt_id):
+    return native_queue_read("/history/" + str(uuid.UUID(prompt_id))).get(prompt_id)
+
+
+def writer_capabilities():
+    try:
+        response = native_queue_read("/object_info/" + ahab_writer.LOADER)
+        fields = response[ahab_writer.LOADER]["input"]["required"]
+        weights, projectors = fields["主模型"][0], fields["视觉投影mmproj"][0]
+    except (QueueUnavailable, KeyError, TypeError):
+        weights, projectors = (), ()
+    options = {}
+    try:
+        with open(os.path.join(os.path.dirname(PAGE), "data", "ahab-writer-workbench.json"), encoding="utf-8") as handle:
+            config = json.load(handle)
+        options = {key: config[key] for key in ("picker_url", "default_example") if key in config}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {**options, "model": ahab_writer.MODEL, "max_pictures": ahab_writer.MAX_PICTURES,
+            "models": [{"id": key, "label": label, "available": model in weights and projector in projectors}
+                       for key, (label, _, model, projector) in ahab_writer.VARIANTS.items()]}
+
+
+def writer_job_path(prompt_id):
+    job = str(uuid.UUID(prompt_id))
+    if job != prompt_id:
+        raise ValueError("无效的写作任务编号。")
+    return os.path.join(folder_paths.get_user_directory(), "ahab-editor-writer", job + ".json")
+
+
+def conversion_context(body):
+    folder = store.slug(body["folder"])
+    project = read_project(folder)
+    clip = store.find_clip(project, body["clip"])
+    action = body.get("source", str(clip.get("action") or ""))
+    if not isinstance(action, str) or len(action) > 8500:
+        raise ValueError("请将镜头描述控制在 8500 字以内。")
+    action = action.strip()
+    directions = body.get("directions", "")
+    if not isinstance(directions, str) or len(directions) > 4000:
+        raise ValueError("请将补充要求控制在 4000 字以内。")
+    if not (action or directions.strip()):
+        raise ValueError("先填写这个镜头的画面描述。")
+    details = [("画面与动作", action), ("补充要求", directions.strip())]
+    for key, label in (("camera", "机位与运镜"), ("speaker", "说话人物"), ("dialogue", "原样保留的台词"),
+                       ("sound", "环境与动作声音"), ("music", "配乐")):
+        value = str(clip.get(key) or "").strip()
+        if value:
+            details.append((label, value))
+    if project.get("style"):
+        details.append(("视觉风格", str(project["style"])))
+    if clip.get("dialogue") and (language := store.clip_language(project, clip)):
+        details.append(("对白语言", language))
+
+    attached = []
+    profile, _ = store.project_profile(project, clip=clip)
+    next_frame = (clip.get("link") or {}).get("mode") == "extend_after"
+    first = next_frame or store.frame_of(clip, "first")
+    last = store.frame_of(clip, "last")
+    if profile == store.ahab_render.H3:
+        for member, pictures in store.cast_pictures(project, clip):
+            for _ in pictures:
+                tag = f"<Picture {len(attached) + 1}>"
+                attached.append(tag)
+                details.append((tag, "角色参考，" + str(member.get("name") or "人物") + "。"))
+        voice = store.clip_voice(project, clip)
+        if voice:
+            attached.append("<Audio 1>")
+            details.append(("<Audio 1>", "参考音色，" + str(voice.get("name") or "说话者") + "。"))
+    if attached:
+        mode = "reference"
+        if first:
+            details.append(("开场构图", "从提供的首帧开始，保持人物、位置和环境连续。"))
+        if last:
+            details.append(("收尾构图", "在提供的尾帧构图结束。"))
+    elif first and last:
+        mode = "first_last"
+        attached = ["<Picture 1>", "<Picture 2>"]
+    elif first:
+        mode = "first"
+        attached = ["<Picture 1>"]
+    else:
+        mode = "text"
+    if next_frame:
+        details.append(("续接", "从上一镜头最后一帧的状态继续，只描述接下来发生的画面。"))
+    natural = "\n".join(f"{label}：{value}" for label, value in details if value)
+    duration = float(clip.get("seconds") or 5)
+    if not 0 < duration <= 16 or len(natural) > 8500:
+        raise ValueError("H3 转换支持最长 16 秒的单镜头，描述最多 8500 字符。")
+    return {"natural_prompt": natural, "style": "武戏" if body.get("style") == "武戏" else "文戏",
+            "mode": mode, "duration": duration, "reference_tags": " ".join(attached), "visual_style": "follow-description"}
+
+
+async def writer_submit(request):
+    if not shared_native_queue():
+        return refused("此实例未启用工作台内置千问。", 404)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("请输入分镜写作内容。")
+        variant = body.get("model", "large")
+        if not isinstance(variant, str) or variant not in ahab_writer.VARIANTS:
+            raise ValueError("请选择工作台已支持的千问模型。")
+        kind = body.get("kind", "write")
+        if not isinstance(kind, str) or kind not in ahab_writer.WORKFLOWS:
+            raise ValueError("不支持此写作模式。")
+        workflow_path = ahab_writer.WORKFLOWS[kind]
+        status, workflow = await comfy("GET", "/userdata/" + quote(workflow_path, safe=""))
+        if status != 200 or not isinstance(workflow, dict):
+            title = os.path.basename(workflow_path).removesuffix(".app.json")
+            raise Refused(f"主 ComfyUI 中找不到已保存的「{title}」工作流。")
+        prompt_id = str(uuid.uuid4())
+        path = writer_job_path(prompt_id)
+        if kind == "convert":
+            graph = ahab_writer.compile_conversion(workflow, variant, conversion_context(body))
+        else:
+            system, user, pictures = ahab_writer.submit_inputs(body)
+            if body.get("rules") == "storyboard":
+                rules_id = workflow.get("extra", {}).get("ahabH3PromptConversion", {}).get("plannerRulesNode")
+                rules_node = next((node for node in workflow.get("nodes", [])
+                                   if node.get("id") == rules_id and node.get("type") == "PrimitiveStringMultiline"), {})
+                rule_widgets = rules_node.get("widgets_values") or []
+                if not rule_widgets or not isinstance(rule_widgets[0], str) or not rule_widgets[0].strip():
+                    raise ValueError("分镜规划工作流缺少内置规则。")
+                system = rule_widgets[0]
+            graph = await asyncio.to_thread(ahab_writer.compile_graph, workflow, variant, system, user, pictures,
+                                            native_queue_paths()[0], prompt_id)
+    except (ValueError, KeyError, TypeError) as error:
+        return refused(plain(error))
+    except (OSError, Refused) as error:
+        return refused(plain(error), 503)
+
+    record = {"submitted_at": time.time(), "state": "queued", "kind": kind}
+    try:
+        write_json(path, record)
+        await queue_prompt(graph, prompt_id=prompt_id)
+    except QueueUnavailable:
+        # A lost submission response does not justify enqueuing the same request again.
+        pass
+    except (OSError, Refused) as error:
+        await asyncio.to_thread(ahab_writer.cleanup, native_queue_paths()[0], prompt_id)
+        if os.path.isfile(path):
+            os.unlink(path)
+        return refused(plain(error), 502)
+    return web.json_response({"id": prompt_id, "state": "queued"})
+
+
+async def reconcile_writer(prompt_id, path, running, pending):
+    with open(path, encoding="utf-8") as handle:
+        record = json.load(handle)
+    if record["state"] in ("done", "failed"):
+        return record
+    if prompt_id in running:
+        return {**record, "state": "running"}
+    if prompt_id in pending:
+        return record
+    entry = await asyncio.to_thread(native_history, prompt_id)
+    if not entry and time.time() - record["submitted_at"] < 120:
+        return record
+    text = ahab_writer.result(entry or {})
+    if text and (entry.get("status") or {}).get("status_str") == "success":
+        record.update(state="done", text=text)
+    else:
+        message = failure(entry) if entry else "任务已从主队列移除，未找到结果。请重新提交。"
+        record.update(state="failed", error=message[:400])
+    await asyncio.to_thread(ahab_writer.cleanup, native_queue_paths()[0], prompt_id)
+    write_json(path, record)
+    return record
+
+
+async def writer_status(request):
+    if not shared_native_queue():
+        return refused("此实例未启用工作台内置千问。", 404)
+    try:
+        prompt_id = request.match_info["id"]
+        path = writer_job_path(prompt_id)
+        if not os.path.isfile(path):
+            return refused("找不到这个写作任务。", 404)
+        async with lock("writer:" + prompt_id):
+            running, pending = await asyncio.to_thread(comfy_queue)
+            record = await reconcile_writer(prompt_id, path, running, pending)
+        return web.json_response(record)
+    except (TypeError, ValueError):
+        return refused("无效的写作任务编号。", 400)
+    except (OSError, QueueUnavailable):
+        return refused("暂时无法读取主队列，写作任务仍在跟踪。", 503)
+
+
+WRITER_SWEEP = 0.0
+
+
+async def sweep_writer_jobs():
+    global WRITER_SWEEP
+    if not shared_native_queue() or time.monotonic() - WRITER_SWEEP < 30:
+        return
+    WRITER_SWEEP = time.monotonic()
+    directory = os.path.join(folder_paths.get_user_directory(), "ahab-editor-writer")
+    if not os.path.isdir(directory):
+        return
+    running, pending = await asyncio.to_thread(comfy_queue)
+    for name in os.listdir(directory):
+        if not name.endswith(".json"):
+            continue
+        prompt_id = name[:-5]
+        try:
+            path = writer_job_path(prompt_id)
+            async with lock("writer:" + prompt_id):
+                record = await reconcile_writer(prompt_id, path, running, pending)
+                if record["state"] in ("done", "failed") and time.time() - record["submitted_at"] > 86400:
+                    os.unlink(path)
+        except (OSError, ValueError):
+            logging.warning("Could not check H3 writing job %s", name)
+
+
+async def clean_native_job(job, *, keep_output=False):
+    if not job.get("native_queue"):
+        return
+    try:
+        await asyncio.to_thread(ahab_native_queue.cleanup, job["id"], *native_queue_paths(), keep_output=keep_output)
+    except (OSError, ValueError):
+        logging.exception("Could not remove staging files for H3 render %s", job["id"])
 
 
 SPRITE_EXPORTS = {}
@@ -2113,6 +2431,7 @@ def _project_pending_lookup():
                 "part": job.get("part"),
                 "edit": bool(job.get("edit")),
                 "upscaler": job.get("upscaler"),
+                **({"native_queue": bool(job.get("native_queue"))} if shared_native_queue() else {}),
                 "sprite": {
                     "direction": sprite_cfg.get("direction"),
                     "camera": sprite_cfg.get("camera"),
@@ -2124,10 +2443,10 @@ def _project_pending_lookup():
 
 def _reconcile_prop_jobs(active_ids):
     """Move completed or failed H3-Image prop jobs out of PROP_JOBS into QUEUE_HISTORY."""
-    from server import PromptServer
-
     if not PROP_JOBS:
         return
+    from server import PromptServer
+
     queue = PromptServer.instance.prompt_queue
     for pid in list(PROP_JOBS):
         if pid in active_ids:
@@ -2150,9 +2469,7 @@ def _reconcile_prop_jobs(active_ids):
 
 def build_queue_snapshot():
     """Return ComfyUI's live running + pending queue enriched with H3 Editor project/prop metadata."""
-    from server import PromptServer
-
-    raw_running, raw_pending = PromptServer.instance.prompt_queue.get_current_queue()
+    raw_running, raw_pending = raw_comfy_queue()
     pending_sorted = sorted(raw_pending, key=lambda entry: entry[0])
     running_sorted = sorted(raw_running, key=lambda entry: entry[0])
     active_ids = {entry[1] for entry in running_sorted} | {entry[1] for entry in pending_sorted}
@@ -2162,7 +2479,10 @@ def build_queue_snapshot():
     def describe(entry, state, position):
         pid = entry[1]
         if pid in lookup:
-            return {**lookup[pid], "state": state, "position": position}
+            item = {**lookup[pid], "state": state, "position": position}
+            if shared_native_queue():
+                item["can_cancel"] = item.pop("native_queue") and state == "queued"
+            return item
         if pid in PROP_JOBS:
             return {**PROP_JOBS[pid], "state": state, "position": position}
         return {
@@ -2175,12 +2495,14 @@ def build_queue_snapshot():
             "quality": None,
             "state": state,
             "position": position,
+            **({"can_cancel": False} if shared_native_queue() else {}),
         }
 
     return {
         "running": [describe(e, "running", idx) for idx, e in enumerate(running_sorted)],
         "pending": [describe(e, "queued", idx + 1) for idx, e in enumerate(pending_sorted)],
         "history": list(QUEUE_HISTORY),
+        **({"pending_only": True} if shared_native_queue() else {}),
     }
 
 
@@ -2572,6 +2894,36 @@ async def _extract_single_frame(video_path, frame_index):
             raise ValueError("The source movie has no frame %d." % idx)
         with Image.open(target) as im:
             return im.convert("RGB")
+
+
+async def continuation_asset(project, folder, clip):
+    source = store.managed_continuation_source(project, clip)
+    if source is None:
+        return None
+    video = output_path(source.get("subfolder"), source["file"])
+    try:
+        info = os.stat(video)
+    except FileNotFoundError as error:
+        raise ValueError("找不到上一镜头的成片，请重新选择续拍来源。") from error
+    key = json.dumps([video, info.st_size, info.st_mtime_ns, source["frame"]], ensure_ascii=False)
+    name = hashlib.sha256(key.encode()).hexdigest()[:24] + ".png"
+    subfolder = f"{store.ROOT}/{store.slug(folder)}/continuation_inputs"
+    target = output_path(subfolder, name)
+    if not os.path.isfile(target):
+        picture = await _extract_single_frame(video, source["frame"])
+        await asyncio.to_thread(write_continuation_asset, picture, target)
+    return {"file": name, "subfolder": subfolder}
+
+
+def write_continuation_asset(picture, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + "." + uuid.uuid4().hex + ".tmp"
+    try:
+        picture.save(temporary, format="PNG")
+        os.replace(temporary, path)
+    finally:
+        if os.path.isfile(temporary):
+            os.remove(temporary)
 
 
 async def _ensure_frame_cache(folder, take):
@@ -3120,7 +3472,10 @@ async def sprite_prop(request):
 
 async def render_queue(request):
     """Live ComfyUI render queue enriched with H3 Editor project clips, sprites, props and recent history."""
-    return web.json_response(build_queue_snapshot())
+    try:
+        return web.json_response(build_queue_snapshot())
+    except QueueUnavailable as error:
+        return refused(plain(error), 503)
 
 
 async def cancel_queue(request):
@@ -3131,7 +3486,10 @@ async def cancel_queue(request):
         body = {}
     if not isinstance(body, dict):
         return refused("Send a cancellation target.")
-    snapshot = build_queue_snapshot()
+    try:
+        snapshot = build_queue_snapshot()
+    except QueueUnavailable as error:
+        return refused(plain(error), 503)
     job_id = body.get("id")
     scope = body.get("scope")
     if job_id:
@@ -3148,18 +3506,32 @@ async def cancel_queue(request):
     else:
         return refused("Specify id, or scope: pending, all, or project.")
 
+    if shared_native_queue():
+        # ComfyUI's interrupt endpoint ultimately interrupts the active GPU globally.
+        # Only remove our pending IDs. If one just started, leave it to the watcher.
+        targets = [item for item in targets if item.get("can_cancel")]
+        if job_id and not targets:
+            return refused("编辑器只能移除仍在排队的编辑器任务。", 409)
+
     ids = [item["id"] for item in targets]
     if ids:
         try:
             status, _ = await comfy("POST", "/queue", {"delete": ids})
             if status != 200:
                 raise Refused("ComfyUI could not remove queued renders; try again")
-            running, _ = comfy_queue()
-            for item in targets:
-                if item["id"] in running:
-                    status, _ = await comfy("POST", "/interrupt", {"prompt_id": item["id"]})
-                    if status != 200:
-                        raise Refused("ComfyUI could not interrupt the active render; try again")
+            running, queued = comfy_queue()
+            if shared_native_queue():
+                targets = [item for item in targets if item["id"] not in running | queued
+                           and not native_history(item["id"])]
+                ids = [item["id"] for item in targets]
+                if job_id and not ids:
+                    return refused("任务已开始执行，无法从等待队列移除。", 409)
+            else:
+                for item in targets:
+                    if item["id"] in running:
+                        status, _ = await comfy("POST", "/interrupt", {"prompt_id": item["id"]})
+                        if status != 200:
+                            raise Refused("ComfyUI could not interrupt the active render; try again")
         except Refused as error:
             return refused(plain(error), 502)
 
@@ -3174,12 +3546,15 @@ async def cancel_queue(request):
         try:
             async with lock(folder):
                 data = read_project(folder)
-                changed = False
+                removed = []
                 for pid in folder_ids:
-                    if store.pop_pending(data, pid):
-                        changed = True
-                if changed:
+                    job = store.pop_pending(data, pid)
+                    if job:
+                        removed.append(job)
+                if removed:
                     commit(folder, data, "render", body.get("client_id"))
+                    for job in removed:
+                        await clean_native_job(job)
         except web.HTTPException:
             continue
 
@@ -3248,22 +3623,68 @@ def check_motion_cache(source_info, character, motion):
 async def start_render(data, folder, clip_id, quality, seed=None, client_id=None, detail=None, upscaler=None,
                        patches=None, edit=None, part=None):
     """Queue one render. patches is the installed patch nodes, for a batch that has read them already."""
+    anchor = await continuation_asset(data, folder, store.find_clip(data, clip_id))
     job, graph = store.plan_render(data, folder, clip_id, quality or "draft", seed, available_models(), detail, upscaler,
                                    installed_patches() if patches is None else patches, edit, part=part,
                                    has_latents=take_has_latents, detect_style=detect_motion_style,
-                                   check_cache=check_motion_cache)
-    job["id"] = await queue_prompt(graph, client_id)
+                                   check_cache=check_motion_cache, continuation_frame=anchor)
+    if shared_native_queue():
+        job["id"] = str(uuid.uuid4())
+        job["native_queue"] = {
+            "prefix": graph[job["output_node"]]["inputs"]["filename_prefix"],
+            "submitted_at": time.time(),
+        }
+        try:
+            staged = await asyncio.to_thread(ahab_native_queue.stage_graph, graph, job["id"],
+                                             folder_paths.get_output_directory(), native_queue_paths()[0])
+            await queue_prompt(staged, client_id, job["id"])
+        except QueueUnavailable:
+            # The main queue may have accepted the UUID before the response was lost.
+            # Keep it pending for reconciliation rather than submit a second render.
+            job["native_queue"]["unconfirmed"] = True
+        except (KeyError, OSError) as error:
+            await clean_native_job(job)
+            raise Refused("无法准备此镜头的参考素材。") from error
+        except (ValueError, Refused):
+            await clean_native_job(job)
+            raise
+    else:
+        job["id"] = await queue_prompt(graph, client_id)
     store.add_pending(data, job)
     return job
 
 
 async def stop_render(data, job):
+    if shared_native_queue():
+        if not job.get("native_queue"):
+            raise Refused("此任务不属于当前编辑器队列。")
+        await remove_native_waiting(data, [job["id"]])
+        return
     running, _ = comfy_queue()
     if job["id"] in running:
         await comfy("POST", "/interrupt", {"prompt_id": job["id"]})
     else:
         await comfy("POST", "/queue", {"delete": [job["id"]]})
     store.pop_pending(data, job["id"])
+
+
+async def remove_native_waiting(data, ids):
+    _, waiting = comfy_queue()
+    ids = [pid for pid in ids if pid in waiting]
+    if not ids:
+        raise Refused("任务已开始执行，无法从等待队列移除。")
+    status, _ = await comfy("POST", "/queue", {"delete": ids})
+    if status != 200:
+        raise Refused("未能移除排队任务，请重试。")
+    running, queued = comfy_queue()
+    removed = [pid for pid in ids if pid not in running | queued and not native_history(pid)]
+    for pid in removed:
+        job = store.pop_pending(data, pid)
+        if job:
+            await clean_native_job(job)
+    if not removed:
+        raise Refused("任务已开始执行，无法从等待队列移除。")
+    return removed
 
 
 async def stop_renders(data, quality=None):
@@ -3274,6 +3695,8 @@ async def stop_renders(data, quality=None):
     ids = [job["id"] for job in jobs]
     if not ids:
         return []
+    if shared_native_queue():
+        return await remove_native_waiting(data, [job["id"] for job in jobs if job.get("native_queue")])
     status, _ = await comfy("POST", "/queue", {"delete": ids})
     if status != 200:
         raise Refused("ComfyUI could not remove the queued renders; try again")
@@ -3329,7 +3752,10 @@ async def cancel(request):
             return refused(plain(error), 404)
         except (ValueError, Refused) as error:
             return refused(plain(error))
-        await stop_render(data, job)
+        try:
+            await stop_render(data, job)
+        except Refused as error:
+            return refused(plain(error), 409)
         commit(folder, data, "render", body.get("client_id"))
     return web.json_response({"cancelled": job["id"], "revision": data["revision"], "project": data})
 
@@ -3358,11 +3784,12 @@ async def operations(request):
                     results.append(catalog_op(work, folder, op, names, catalog))
                 elif kind == "render":
                     clip_id = store._resolve(op.get("clip"), names, "clip")
+                    anchor = await continuation_asset(work, folder, store.find_clip(work, clip_id))
                     planned, _ = store.plan_render(copy.deepcopy(work), folder, clip_id, op.get("quality") or "draft",
                                                    op.get("seed"), available_models(), op.get("detail"), op.get("upscaler"),
                                                    patches, op.get("edit"), part=op.get("part"),
                                                    has_latents=take_has_latents, detect_style=detect_motion_style,
-                                                   check_cache=check_motion_cache)
+                                                   check_cache=check_motion_cache, continuation_frame=anchor)
                     later.append((index, op, clip_id, planned.get("loads") or planned["models"]["unet"]))
                     results.append(None)
                 elif kind == "cancel":
@@ -3601,8 +4028,8 @@ async def assemble_prompt_edit(rendered, edit):
     return target
 
 
-def saved_file(entry):
-    for value in ((entry or {}).get("outputs") or {}).get("19", {}).values():
+def saved_file(entry, output_node="19"):
+    for value in ((entry or {}).get("outputs") or {}).get(str(output_node), {}).values():
         if isinstance(value, list):
             for found in value:
                 if isinstance(found, dict) and found.get("filename"):
@@ -3664,14 +4091,30 @@ async def watch_once():
         for job in data["pending"]:
             if job.get("id") in running or job.get("id") in queued:
                 continue
-            entry = queue.get_history(prompt_id=job["id"]).get(job["id"])
-            file = saved_file(entry)
+            native = job.get("native_queue")
+            if native:
+                entry = native_history(job["id"])
+                if not entry:
+                    # A job can enter the queue after the current snapshot. Check again before
+                    # declaring it missing. Also allow time to reconcile an uncertain POST reply.
+                    if time.time() - native["submitted_at"] < 120:
+                        continue
+                    updated_running, updated_queued = comfy_queue()
+                    if job["id"] in updated_running | updated_queued:
+                        continue
+                    entry = native_history(job["id"])
+            else:
+                entry = queue.get_history(prompt_id=job["id"]).get(job["id"])
+            file = saved_file(entry, job.get("output_node", "19"))
             sheets = ((entry or {}).get("outputs") or {}).get("211", {}).get("sprite")
             expects_sheet = not job.get("edit") and (job.get("saved") or {}).get("sprite") is not None
             if not file or (expects_sheet and not sheets):
                 finished.append((job, None, None, failure(entry)))
                 continue
             try:
+                if native:
+                    file = await asyncio.to_thread(ahab_native_queue.adopt_output, file, job["id"], native["prefix"],
+                                                   native_queue_paths()[1], folder_paths.get_output_directory())
                 path = output_path(file.get("subfolder"), file["filename"])
                 if job.get("splice"):
                     path = await assemble_splice(path, job["splice"])
@@ -3689,6 +4132,8 @@ async def watch_once():
                 finished.append((job, file, info, None))
             except web.HTTPException as error:
                 finished.append((job, None, None, "The render saved a file that cannot be read: %s" % error.text))
+            except ValueError as error:
+                finished.append((job, None, None, str(error)))
         if not finished:
             continue
         async with lock(folder):
@@ -3729,12 +4174,15 @@ async def watch_once():
                         "error": message,
                     })
             commit(folder, data, "render")
+        for job, file, _, _ in finished:
+            await clean_native_job(job, keep_output=bool(file))
 
 
 async def watch_forever():
     while True:
         try:
             await sys.modules[__name__].watch_once()
+            await sys.modules[__name__].sweep_writer_jobs()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -3988,6 +4436,30 @@ async def grab(request):
     if not os.path.exists(target):
         raise web.HTTPBadRequest(text="that clip has no frame %s" % frame)
     return web.json_response(asset)
+
+
+async def preview_frame(request):
+    """Return a displayed project frame without writing a project asset."""
+    folder = store.slug(request.match_info["name"])
+    try:
+        clip = store.find_clip(read_project(folder), request.query.get("clip"))
+        take = next((row for row in clip.get("takes", ()) if row.get("id") == request.query.get("take")), None)
+        frame = int(request.query.get("frame", ""))
+    except (KeyError, TypeError, ValueError):
+        return refused("找不到要截取预览帧的片段或帧号。")
+    if not take or not 0 <= frame < take["frames"]:
+        return refused("当前预览帧超出成片范围。")
+    source = output_path(take.get("subfolder"), take["file"])
+    if not os.path.isfile(source):
+        return refused("找不到要截取预览帧的成片。", 404)
+    filters = "select=eq(n\\,%d)" % frame
+    if request.query.get("full") != "1":
+        filters += ",scale=w=min(960\\,iw):h=-2"
+    jpeg = await run_bytes(["ffmpeg", "-v", "error", "-i", source, "-vf", filters,
+                            "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1"])
+    if not jpeg:
+        return refused("成片中没有这一帧。", 404)
+    return web.Response(body=jpeg, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 async def export(request):
@@ -4644,6 +5116,8 @@ async def check_hybrid(request):
 ROUTES = (
     ("GET", "/h3take/api/sizes", "sizes"),
     ("GET", "/h3take/api/queue", "render_queue"),
+    ("POST", "/h3take/api/writer", "writer_submit"),
+    ("GET", "/h3take/api/writer/{id}", "writer_status"),
     ("POST", "/h3take/api/queue/cancel", "cancel_queue"),
     ("POST", "/h3take/api/queue/clear-history", "clear_queue_history"),
     ("GET", "/h3take/editor", "page"),
@@ -4707,6 +5181,7 @@ ROUTES = (
     ("POST", "/h3take/api/project/{name}/effect/{effect}/frames", "effect_frames"),
     ("POST", "/h3take/api/project/{name}/effect/{effect}/take", "effect_take"),
     ("POST", "/h3take/api/project/{name}/grab", "grab"),
+    ("GET", "/h3take/api/project/{name}/preview-frame", "preview_frame"),
     ("POST", "/h3take/api/project/{name}/grab_sound", "grab_sound"),
     ("POST", "/h3take/api/project/{name}/import", "import_media"),
     ("POST", "/h3take/api/probe", "probe"),
@@ -4720,7 +5195,17 @@ def install():
     """Routes look handlers up by name, so a hot reload swaps them without re-registering."""
     from server import PromptServer
 
-    routes = PromptServer.instance.routes
+    server = PromptServer.instance
+    if shared_native_queue():
+        @web.middleware
+        async def reject_local_render(request, handler):
+            if request.method == "POST" and request.path in ("/prompt", "/api/prompt"):
+                return refused("此入口的生成任务由主 ComfyUI 队列处理。", 405)
+            return await handler(request)
+
+        server.app.middlewares.append(reject_local_render)
+
+    routes = server.routes
     module = sys.modules[__name__].__name__
 
     def bound(handler):

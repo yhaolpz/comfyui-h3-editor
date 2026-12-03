@@ -12,6 +12,7 @@ import time
 import uuid
 
 try:
+    from . import ahab_render
     from . import h3image
     from . import hybrid
     from . import sprite
@@ -22,6 +23,7 @@ try:
     from . import patches as patching
     from .prompting import compose_prompt, compose_reference_prompt
 except ImportError:
+    import ahab_render
     import h3image
     import hybrid
     import sprite
@@ -162,6 +164,8 @@ def size_name(project, quality):
     quality = "draft" if quality == "draft" else "final"
     chosen = project.get("sizes")
     name = chosen.get(quality) if isinstance(chosen, dict) else None
+    if managed_workflows() and quality == "final":
+        return name if name in ("large", "medium", "small") or own_size(name) else "large"
     return name if name in SIZE_CHOICES[quality] or own_size(name) else SIZE_CHOICES[quality][0]
 
 
@@ -174,6 +178,8 @@ def size_choices(shapes=FORMAT_PRESETS):
         for quality, names in SIZE_CHOICES.items():
             rows = []
             for name in names:
+                if managed_workflows() and name in ("full", SHARP):
+                    continue
                 width, height, refined = render_size({"format": shape, "sizes": {quality: name}}, quality)
                 rows.append({"id": name, "width": width, "height": height,
                              "out": list(sizes["refine"] if refined or name == SHARP else (width, height))})
@@ -439,8 +445,14 @@ def custom_profile(row):
     return profile
 
 
+def managed_workflows():
+    return ahab_render.enabled()
+
+
 def project_profiles(project):
     """Every profile a project can render with, by id: the built-in ones, then its own checkpoints."""
+    if managed_workflows():
+        return ahab_render.profiles()
     profiles = dict(PROFILES)
     for row in project.get("checkpoints") or []:
         if (isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"] not in PROFILES
@@ -457,6 +469,8 @@ def project_profile(project, available=None, clip=None):
     """
     profiles = project_profiles(project)
     name = (clip or {}).get("profile")
+    if managed_workflows():
+        return ahab_render.H3, profiles[ahab_render.H3]
     if not isinstance(name, str) or name not in profiles:
         name = project.get("profile")
         if (clip or {}).get("sprite") is not None and not (project.get("models") or {}).get("unet"):
@@ -485,6 +499,8 @@ def render_profile(project, available=None, clip=None, quality="draft"):
 
 def installed_profile(available=None):
     """The first profile, in menu order, whose files are installed. The default when none is, or when unknown."""
+    if managed_workflows():
+        return ahab_render.H3
     if available is not None:
         for row in profile_status(available):
             if row["available"]:
@@ -875,6 +891,8 @@ def project_models(project, available=None, clip=None, quality="draft"):
 
 def profile_status(available):
     """Every profile, with what it needs that is not installed. available as in pick_file."""
+    if managed_workflows():
+        return ahab_render.status(available)
     rows = []
     for name, profile in PROFILES.items():
         missing = []
@@ -1134,12 +1152,16 @@ def new_project(name):
 
 def snap_frames(seconds):
     """Nearest legal H3 length, at least about a second."""
+    if managed_workflows():
+        return ahab_render.native_frames(seconds, FPS)
     frames = float(seconds) * FPS
     return 5 + 17 * max(1, int(round((frames - 5) / 17.0)))
 
 
 def linked_length(link, seconds):
     """Take length for a linked clip, so every hold starts on a shared video and audio boundary."""
+    if link.get("anchor") == "frame":
+        return ahab_render.native_frames(float(seconds) + 1 / FPS, FPS)
     hold = int(link["hold"])
     frames = float(seconds) * FPS
     if link["mode"] == "bridge" and not arrives_on_pin(link):
@@ -1232,6 +1254,8 @@ def cast_pictures(project, clip):
         if any(sprite.heading_matched(pictures, direction) for pictures in have):
             first_pin = last_pin = True
     room = H3_PICTURES - first_pin - last_pin
+    if managed_workflows():
+        room = min(room, ahab_render.MAX_REFERENCE_IMAGES)
     taken = [0] * len(members)
     for _ in range(CAST_PICTURES):
         for index, pictures in enumerate(have):
@@ -2070,8 +2094,86 @@ def wire_motion_plate(graph, motion):
     graph["18"]["inputs"]["images"] = ["250", 0]
 
 
+def native_render_graph(project, folder, clip, take, quality, seed, available=None, finish=None, edit=None,
+                        finish_window=None, continuation_frame=None):
+    """Map the Editor's shot onto the selected native video workflow."""
+    if quality == FINISH_QUALITY or finish or finish_window:
+        raise ValueError("请选择直接生成成片。当前工作流不会保存草稿的潜空间数据。")
+    if quality not in QUALITIES:
+        raise ValueError("请选择生成草稿或生成成片。")
+    if clip.get("kind") == "footage":
+        raise ValueError("请创建生成镜头，再添加首帧或人物参考。")
+    link = clip.get("link")
+    if link and link.get("mode") != "extend_after":
+        raise ValueError("当前工作流支持从上一镜头向后续接。")
+    if clip.get("motion") or clip.get("sprite") or clip.get("mid_guides") or edit:
+        raise ValueError("当前工作流不支持运动替换、精灵图、中间引导帧或局部重绘。")
+    action = str(clip.get("action") or "")
+    if not action.strip():
+        raise ValueError("请先填写该镜头的画面内容。")
+    if any(not isinstance(value, str) or not re.fullmatch(r"[\w-]+", value)
+           for value in (folder, clip.get("id"), take)):
+        raise ValueError("项目、镜头或视频版本的保存路径无效。")
+    name, _ = project_profile(project, available, clip)
+    shown = cast_pictures(project, clip)
+    photos = [asset for _, pictures in shown for asset in pictures]
+    chosen = set(clip.get("cast") or ())
+    if any(member.get("refmod") and not member.get("file")
+           for member in project.get("cast", ()) if member.get("id") in chosen):
+        raise ValueError("当前工作流不支持嵌入式角色。请为角色添加人物参考图。")
+    voice = clip_voice(project, clip)
+    first, last = frame_of(clip, "first"), frame_of(clip, "last")
+    length = snap_frames(clip.get("seconds", 5))
+    if link:
+        managed_continuation_source(project, clip)
+        first = clean_asset(continuation_frame, "续接首帧")
+        if not first:
+            raise ValueError("续接需要先从上一镜头提取尾帧。")
+        length = linked_length({"anchor": "frame"}, clip.get("seconds", 5))
+    width, height, _ = render_size(project, quality)
+    prompt = native_render_prompt(project, clip, action, shown, voice, first, last)
+    return ahab_render.compile_graph(
+        name, quality, prompt=prompt, width=width, height=height,
+        frames=length, seed=seed,
+        prefix=f"{ROOT}/{folder}/clips/{clip['id']}_{take}", images=photos, first=first, last=last,
+        voice=voice["voice"] if voice else None, available=available,
+    )
+
+
+def native_render_prompt(project, clip, action, shown, voice, first, last):
+    if is_h3_prompt(action):
+        return action
+    action = action.strip()
+    fields = {key: clip.get(key) or "" for key in ("camera", "dialogue", "sound", "music")}
+    fields.update(language=clip_language(project, clip), speaker=speaker_text(project, clip))
+    style = project.get("style", "")
+    # #1 numbers the ordinary references only. Its opening and closing images are separate guides.
+    if first:
+        action = "Begin on the supplied opening frame. " + action
+    if last:
+        action += " End on the supplied closing frame."
+    if not (shown or voice):
+        return compose_prompt(style, action, **fields)
+    subjects = [dict(member, picture_count=len(pictures)) for member, pictures in shown]
+    owner = None
+    if voice:
+        number = next((n for n, member in enumerate(subjects, 1) if member["id"] == voice["id"]), None)
+        owner = {"subject": number} if number else {"description": voice.get("description") or voice["name"]}
+    return compose_reference_prompt(style, action, subjects=subjects, voice=owner, **fields)
+
+
+def is_h3_prompt(text):
+    # The optimizer puts an image-alignment instruction before these sections for first and first_last modes.
+    base = ("integrated_multimodal_description", "overall_soundscape", "non_diegetic_music")
+    reference = ("subject_definitions", "summary", "retention_analysis", "detailed_description", *base[1:])
+    if text.lstrip().startswith((base[0] + ":", reference[0] + ":")):
+        return True
+    sections = re.split(r"(?m)^[ \t]*(" + "|".join((*reference, base[0])) + r"):", text)
+    return tuple(sections[1::2]) in (base, reference) and all(body.strip() for body in sections[2::2])
+
+
 def render_graph(project, folder, clip, take, quality, seed, available=None, patches=None, finish=None, edit=None,
-                 finish_window=None, check_cache=None):
+                 finish_window=None, check_cache=None, continuation_frame=None):
     """One clip as a ComfyUI graph, saved as its own file in the project.
 
     available is the set of model files ComfyUI lists, used to find a profile's files.
@@ -2080,6 +2182,9 @@ def render_graph(project, folder, clip, take, quality, seed, available=None, pat
     refined at the refine size, so the shot keeps the draft's framing, motion and sound.
     finish_window is an optional (grid_in, grid_len) tuple to slice and refine only part of finish's latents.
     """
+    if managed_workflows():
+        return native_render_graph(project, folder, clip, take, quality, seed, available, finish, edit, finish_window,
+                                   continuation_frame)
     if clip.get("kind") == "footage":
         raise ValueError("%s is imported footage. Extend or bridge it to generate from it" % clip.get("name", "this clip"))
     active_motion = (edit.get("motion") if edit else None) or clip.get("motion")
@@ -3674,6 +3779,13 @@ def linked_range(link, frames):
     return hold - over, frames - end_hold(link) + over
 
 
+def take_range(clip, take=None):
+    """A first-frame continuation skips the source frame it shares with its predecessor."""
+    if take and take.get("continuation"):
+        return 1, take["frames"]
+    return linked_range(clip.get("link"), take["frames"] if take else planned_frames(clip))
+
+
 def planned_frames(clip):
     """What a render of this clip will be, so its place on the timeline is right before it exists."""
     take = active_take(clip)
@@ -4000,7 +4112,7 @@ def continued_track(source, item, mode, frames, side=None):
 def place_clip(project, clip_id, start=None):
     """Put a clip on the timeline, at the end unless a frame is given. Later clips make room."""
     clip = find_clip(project, clip_id)
-    first, last = linked_range(clip.get("link"), planned_frames(clip))
+    first, last = take_range(clip, active_take(clip))
     at = scene_end(project) if start is None else max(0, int(start))
     item = {"id": new_id("i"), "clip": clip["id"], "start": at, "in": first, "out": last}
     project.setdefault("timeline", []).append(item)
@@ -4255,6 +4367,24 @@ def side_of(project, item):
             "first": item["in"], "last": item["out"]}
 
 
+def managed_continuation_source(project, clip):
+    """Snapshot the selected source take at the last frame visible at the current cut."""
+    link = clip.get("link") or {}
+    if not managed_workflows() or link.get("mode") != "extend_after":
+        return None
+    side = link.get("a") or {}
+    item = next((i for i in project.get("timeline", []) if i["id"] == side.get("item")), None)
+    if item is None or item["clip"] != side.get("clip"):
+        raise ValueError("上一镜头已从时间线移除，请重新选择续接来源。")
+    source = find_clip(project, item["clip"])
+    take = active_take(source)
+    if not take:
+        raise ValueError("请先生成并选择上一镜头的成片。")
+    if not 0 <= item["in"] < item["out"] <= take["frames"]:
+        raise ValueError("上一镜头的剪辑范围超出成片，请调整后再续接。")
+    return dict(side_of(project, item), take=take["id"], frame=item["out"] - 1)
+
+
 def is_tail(link, key):
     """Does this side of a link hold the end of its source. Otherwise it holds the start."""
     return key == "a" and link["mode"] != "extend_before"
@@ -4297,6 +4427,13 @@ def touches(project, clip, side):
 
 def is_stale(project, clip):
     link = clip.get("link")
+    continuation = (active_take(clip) or {}).get("continuation")
+    if continuation:
+        if not touches(project, clip, continuation):
+            return False
+        item = find_item(project, continuation["item"])
+        take = active_take(find_clip(project, continuation["clip"]))
+        return bool(take and (take["id"], item["out"] - 1) != (continuation["take"], continuation["frame"]))
     return bool(clip.get("takes")) and any(side_changed(project, link, key) and touches(project, clip, link[key])
                                            for key in ("a", "b") if (link or {}).get(key))
 
@@ -4376,7 +4513,10 @@ def add_linked(project, item_id, mode, seconds=None, action="", arrive=None):
     item = find_item(project, item_id)
     source = find_clip(project, item["clip"])
     side_of(project, item)        # refuses a source that is not rendered
-    if item_length(item) < HOLD:
+    managed = managed_workflows()
+    if managed and mode != "extend_after":
+        raise ValueError("当前工作流支持从上一镜头向后续接。")
+    if not managed and item_length(item) < HOLD:
         raise ValueError("the clip needs at least %s frames on the timeline" % HOLD)
     nxt = following_item(project, item) if mode in ("bridge", "merge") else None
     if mode in ("bridge", "merge"):
@@ -4400,11 +4540,14 @@ def add_linked(project, item_id, mode, seconds=None, action="", arrive=None):
         seconds = 2.625
 
     link = {"mode": "bridge" if mode == "merge" else mode, "hold": HOLD, "handover": HANDOVER}
-    if mode == "bridge" and arrive == "pin":
+    if managed:
+        link = {"mode": "extend_after", "anchor": "frame", "hold": 1, "a": side_of(project, item)}
+    elif mode == "bridge" and arrive == "pin":
         link["arrive"] = "pin"
     elif mode == "bridge" and arrive != "hold":
         link.update({"arrive": "short", "end_hold": END_HOLD})
-    join_side(project, link, "a", item, snap=mode != "merge")
+    if not managed:
+        join_side(project, link, "a", item, snap=mode != "merge")
     if nxt:
         join_side(project, link, "b", nxt, snap=mode != "merge")
     seconds = float(seconds if seconds is not None else BRIDGE_SECONDS if link.get("arrive") else 4.25)
@@ -4418,13 +4561,14 @@ def add_linked(project, item_id, mode, seconds=None, action="", arrive=None):
         clip["cast"] = list(source["cast"])
     if source.get("bin"):
         clip["bin"] = source["bin"]
-    # The new frames carry on the source's shot, so they are drawn by the same model with the same LoRAs. Left to
-    # the project's model, an extension of a clip on another model changes its look where it joins.
-    if source.get("profile"):
+    # The upstream extension keeps the source model and LoRAs. Managed renders use the two-pass workflow.
+    if managed:
+        clip["profile"] = ahab_render.H3
+    elif source.get("profile"):
         clip["profile"] = source["profile"]
-    if source.get("loras"):
+    if not managed and source.get("loras"):
         clip["loras"] = copy.deepcopy(source["loras"])
-    track = continued_track(source, item, link["mode"], linked_length(link, seconds), link["a"])
+    track = None if managed else continued_track(source, item, link["mode"], linked_length(link, seconds), link["a"])
     if track:
         clip["track"] = track
     project["clips"].append(clip)
@@ -4450,12 +4594,14 @@ def choose_take(project, clip_id, take_id):
     take = next((t for t in clip.get("takes", []) if t["id"] == take_id), None)
     if take is None:
         raise KeyError("no take %s on clip %s" % (take_id, clip_id))
+    previous = active_take(clip)
     clip["active"] = take_id
-    first, last = linked_range(clip.get("link"), take["frames"])
+    first, last = take_range(clip, take)
+    shift = first - take_range(clip, previous)[0] if previous else 0
     for item in project.get("timeline", []):
         if item["clip"] == clip_id:
-            item["out"] = min(item["out"], last)
-            item["in"] = max(first, min(item["in"], item["out"] - 1))
+            item["out"] = min(item["out"] + shift, last)
+            item["in"] = max(first, min(item["in"] + shift, item["out"] - 1))
     return clip
 
 
@@ -4491,10 +4637,12 @@ def accept_take(project, clip_id, take):
     clip = find_clip(project, clip_id)
     replacing = clip.pop("awaiting_replacement", False)
     fresh = not clip.get("takes") and not replacing
+    previous = active_take(clip)
     clip.setdefault("takes", []).append(take)
     clip["active"] = take["id"]
     clip.pop("error", None)
-    first, last = linked_range(clip.get("link"), take["frames"])
+    first, last = take_range(clip, take)
+    shift = first - take_range(clip, previous)[0]
     for item in project.get("timeline", []):
         if item["clip"] != clip_id:
             continue
@@ -4503,8 +4651,8 @@ def accept_take(project, clip_id, take):
             item["in"], item["out"] = first, last
             shift_from(project, end, item_end(item) - end, skip=item)
         else:
-            item["out"] = min(item["out"], last)
-            item["in"] = max(first, min(item["in"], item["out"] - 1))
+            item["out"] = min(item["out"] + shift, last)
+            item["in"] = max(first, min(item["in"] + shift, item["out"] - 1))
     settle(project)
     return clip
 
@@ -5510,7 +5658,8 @@ def _plan_partial_finish(project, folder, clip, base_draft, composite_source, ex
 
 
 def plan_render(project, folder, clip_id, quality, seed=None, available=None, detail=None, upscaler=None,
-                patches=None, edit=None, part=None, has_latents=None, detect_style=None, check_cache=None):
+                patches=None, edit=None, part=None, has_latents=None, detect_style=None, check_cache=None,
+                continuation_frame=None):
     """The graph for a new take, and the job that will turn its file into a take. detail and upscaler are for an upscale only.
 
     patches is the installed patch nodes by id, as project_patches takes them.
@@ -5524,6 +5673,26 @@ def plan_render(project, folder, clip_id, quality, seed=None, available=None, de
     if quality == UPSCALE_QUALITY:
         return plan_upscale(project, folder, clip_id, available, detail, upscaler)
     clip = find_clip(project, clip_id)
+    if managed_workflows():
+        if any(j["clip"] == clip_id for j in project.get("pending", [])):
+            raise ValueError("%s 已在生成。" % clip["name"])
+        if seed in (None, ""):
+            seed = clip.get("seed")
+        if seed in (None, ""):
+            seed = random.randrange(2 ** 31)
+        seed, take = int(seed), new_id("t")
+        graph = render_graph(project, folder, clip, take, quality, seed, available, edit=edit,
+                             continuation_frame=continuation_frame)
+        profile, _ = project_profile(project, available, clip)
+        details, frames = ahab_render.job_details(profile, graph)
+        job = {"clip": clip_id, "take": take, "quality": quality, "seed": seed,
+               "saved": {k: copy.deepcopy(clip.get(k)) for k in SAVED_FIELDS}, **details}
+        continuation = managed_continuation_source(project, clip)
+        if continuation:
+            job["continuation"] = continuation
+        if clip.get("track"):
+            job["track"] = dict(clip["track"], seconds=frames / float(FPS))
+        return job, graph
     original = clip
     motion_audio = None
     if edit is not None:
@@ -5672,7 +5841,8 @@ def finish_render(project, job_id, file, info):
     take = {"id": job["take"], "file": file["filename"], "subfolder": file.get("subfolder") or "",
             "poster": info["poster"], "frames": int(info["frames"]), "quality": job["quality"],
             "seed": job["seed"], "saved": job.get("saved")}
-    for key in ("models", "upscale", "size", "upscaled", "upscaler", "detail", "finished", "source", "final_ranges"):
+    for key in ("models", "upscale", "size", "upscaled", "upscaler", "detail", "finished", "source", "final_ranges",
+                "continuation"):
         if job.get(key):
             take[key] = job[key]
     if info.get("size") and job.get("splice"):
@@ -6017,7 +6187,9 @@ def describe(project):
             entry["footage"] = True
         if clip.get("bin"):
             entry["bin"] = clip["bin"]
-        if clip.get("profile") in profiles:
+        if clip.get("profile") and managed_workflows():
+            entry["profile"] = ahab_render.H3
+        elif clip.get("profile") in profiles:
             entry["profile"] = clip["profile"]
         if clip.get("track"):
             entry["track"] = {"file": clip["track"]["file"], "from": clip["track"]["from"]}

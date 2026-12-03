@@ -144,6 +144,7 @@ const state = {
   sizes: null,
   upscalers: [],
   motion: null,
+  managedWriter: null,
   checkpoints: [],
   presets: [],
   refmods: { installed: false, files: [], previews: {} },
@@ -489,6 +490,10 @@ const endHold = (link) => link.end_hold || link.hold;
 // Mirrors linked_length in project.py.
 function linkedFrames(link, seconds) {
   const frames = seconds * FPS;
+  if (link.anchor === "frame") {
+    const target = Math.max(5, Math.floor(frames + 1.5));
+    return 5 + 17 * Math.ceil((target - 5) / 17);
+  }
   if (link.mode === "bridge" && !arrivesOnPin(link)) {
     return link.hold + JOINT * Math.max(endHold(link) === link.hold ? 2 : 1, nearestEven((frames + endHold(link)) / JOINT));
   }
@@ -746,6 +751,28 @@ function addLinked(mode, arrive = "short") {
   revealInspectorControl("textarea.big")?.focus();
 }
 
+async function continueFromTail(item) {
+  const folder = state.folder;
+  try {
+    await flush();
+    if (folder !== state.folder) return;
+    const path = "/project/" + folder;
+    const reply = await postJson(path + "/ops", { revision: state.project.revision, client: clientId,
+      ops: [{ op: "extend_after", item: item.id }] });
+    const fresh = await api(path);
+    if (folder !== state.folder || unsaved()) return;
+    checkpoint();
+    adopt(fresh);
+    const created = reply.results[0];
+    state.tab = "shot";
+    selectClip(created.clip, created.item);
+    revealInspectorControl('textarea[data-key="What happens"]')?.focus();
+    toast("已创建续拍镜头。填写接下来的画面动作，再点击「生成片段」。");
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 const assetUrl = (asset) => viewUrl(asset.file, asset.subfolder);
 
 async function uploadPicture(file) {
@@ -834,7 +861,7 @@ async function importFootage() {
 
 // A voice with no picture, such as a narrator. Its lines use the voice; it never appears in the shot.
 async function addVoiceMember() {
-  const file = await pickFile($("voiceFile"));
+  const [file] = await pickEditorMedia("audio", "voiceFile");
   if (!file) return;
   try {
     const voice = await uploadPicture(file);
@@ -878,7 +905,7 @@ async function grabVoice(person) {
 }
 
 // A clip can hold a slice of a recorded track, such as a narration, and have its picture made to it.
-function trackSection(clip) {
+function trackSection(clip, layAfterRender = false) {
   const box = document.createElement("div");
   box.className = "voice";
   const ways = document.createElement("div");
@@ -906,7 +933,8 @@ function trackSection(clip) {
       save();
       renderInspector();
     });
-    hint.textContent = "画面会跟随这段录音，生成版本会保留原声。向后续拍可接着使用音轨的下一段。";
+    hint.textContent = layAfterRender ? "生成完成后，将这段录音铺到成片。画面和口型按提示词生成。"
+      : "画面会跟随这段录音，生成版本会保留原声。向后续拍可接着使用音轨的下一段。";
   } else {
     button("选择音频文件", async () => {
       const file = await pickFile($("voiceFile"));
@@ -921,7 +949,8 @@ function trackSection(clip) {
         toast(error.message, true);
       }
     });
-    hint.textContent = "使用现成录音（如旁白），按原声生成画面和口型。";
+    hint.textContent = layAfterRender ? "可选用现成录音作为生成视频的音轨。"
+      : "使用现成录音（如旁白），按原声生成画面和口型。";
   }
   box.append(ways, hint);
   return [box];
@@ -947,8 +976,10 @@ function voiceSection(person) {
     box.append(player);
     if (person.file || person.refmod) button("移除音色", () => setVoice(person, null));
   }
-  button(person.voice ? "Replace with a file" : "Upload a voice", async () => {
-    const file = await pickFile($("voiceFile"));
+  const voiceLabel = managedWorkflowMode() ? (person.voice ? "更换音色" : "添加音色")
+    : (person.voice ? "Replace with a file" : "Upload a voice");
+  button(voiceLabel, async () => {
+    const [file] = await pickEditorMedia("audio", "voiceFile");
     if (!file) return;
     try {
       setVoice(person, await uploadPicture(file));
@@ -1014,7 +1045,7 @@ async function addCastFiles(files) {
 }
 
 async function addCastMember() {
-  const file = await pickFile($("castFile"));
+  const [file] = await pickEditorMedia("image", "castFile");
   if (!file) return;
   try {
     const asset = await uploadPicture(file);
@@ -1195,12 +1226,11 @@ function inputPicture(clip, key, asset, label) {
   return button;
 }
 
-function castPicker(clip) {
+function castPicker(clip, pictured, canAdd) {
   const title = document.createElement("h3");
   title.textContent = "当前镜头出场角色";
   const picks = document.createElement("div");
   picks.className = "picks";
-  const pictured = state.project.cast.filter((p) => p.file || p.refmod);
   for (const person of pictured) {
     const on = (clip.cast || []).includes(person.id);
     const pick = document.createElement("button");
@@ -1228,7 +1258,8 @@ function castPicker(clip) {
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "在「画面动作」中输入 @" + pictured[0].name + "，指定此角色出场。";
+  hint.textContent = canAdd ? "在「画面动作」中输入 @" + pictured[0].name + "，指定此角色出场。"
+    : "可点击移除已选的人物参考。";
   return [title, picks, hint];
 }
 
@@ -1323,7 +1354,7 @@ function uniqueCastName(base) {
 
 function syncRefmodMenu() {
   const button = $("addRefmod");
-  if (button) button.hidden = !state.refmods?.installed;
+  if (button) button.hidden = managedWorkflowMode() || !state.refmods?.installed;
 }
 
 function refmodFallbackMark(file, { compact = false, showName = true } = {}) {
@@ -1455,9 +1486,9 @@ function refmodSection(person) {
 $("inspector").addEventListener("drop", (event) => {
   const id = event.dataTransfer?.getData("application/x-h3-cast");
   const clip = clipOf(state.clip);
-  if (!id || !clip || !event.target.matches?.("textarea, input[type=text], input:not([type])")) return;
+  if (!id || !clip || !allowsReference(clip, "image") || !event.target.matches?.("textarea, input[type=text], input:not([type])")) return;
   const person = (state.project.cast || []).find((c) => c.id === id);
-  if (!person || !(person.file || person.refmod) || (clip.cast || []).includes(id)) return;
+  if (!person || !(person.file || (!managedWorkflowMode() && person.refmod)) || (clip.cast || []).includes(id)) return;
   // After the browser has typed the name and the field has saved it.
   setTimeout(() => {
     const live = clipOf(clip.id);
@@ -1721,7 +1752,9 @@ const castMention = (() => {
     const found = castMentionContext(el.value, el.selectionStart);
     if (!found) return close();
     const mode = el.dataset.castMention || "all";
-    const matches = matchCastMentions(state.project?.cast || [], found.query, { mode });
+    const cast = state.project?.cast || [];
+    const choices = managedWorkflowMode() && mode === "visual" ? cast.filter((person) => person.file) : cast;
+    const matches = matchCastMentions(choices, found.query, { mode });
     if (!matches.length) return close();
 
     const prevId = items[active]?.id;
@@ -2153,7 +2186,7 @@ async function addPicturesToPerson(person, rawFiles, { onStart = null, onEnd = n
 }
 
 async function replacePersonPicture(person, index, { onReplaced = null } = {}) {
-  const file = await pickFile($("castFile"));
+  const [file] = await pickEditorMedia("image", "castFile");
   if (!file) return false;
   if (!isPictureFile(file)) {
     toast("请选择 PNG、JPEG 或 WebP 图片。", true);
@@ -2562,7 +2595,7 @@ function renderPerson(panel, person) {
     renderCast();
   });
   const sections = [head, section("基本信息", [card, name, edit, catalogRow(person)], "person")];
-  if (state.refmods.installed || person.refmod) {
+  if (!managedWorkflowMode() && (state.refmods.installed || person.refmod)) {
     sections.push(disclosure(
       "RefMod",
       Boolean(person.refmod),
@@ -2644,7 +2677,7 @@ function openPerson(id) {
   const triggerAddFiles = async () => {
     const person = live();
     if (!person || uploading) return;
-    const files = await pickFiles($("castFile"), { multiple: true });
+    const files = await pickEditorMedia("image", "castFile", {multiple: true});
     if (!files.length) return;
     await addPicturesToPerson(person, files, {
       onStart: (n) => { uploading = n; redraw(); },
@@ -3190,7 +3223,7 @@ function openPerson(id) {
       dialogSection("基本信息", aboutChildren, "person"),
       dialogSection("音色", [voiceSection(person)], "speech"),
     ];
-    if (state.refmods.installed || person.refmod) rightSections.push(dialogSection("RefMod", refmodSection(person), "layers"));
+    if (!managedWorkflowMode() && (state.refmods.installed || person.refmod)) rightSections.push(dialogSection("RefMod", refmodSection(person), "layers"));
     detailsCol.append(...rightSections);
 
     return [mediaCol, detailsCol];
@@ -4166,12 +4199,15 @@ function asProfile(row) {
 
 const ownProfiles = () => (state.project?.checkpoints || []).filter(isCheckpoint).map(asProfile);
 const allProfiles = () => [...state.profiles, ...ownProfiles()];
+const managedWorkflowMode = () => state.profiles.some((profile) => profile.managed_workflow === true);
+const managedProfile = () => state.profiles.find((profile) => profile.id === "ahab_h3" && profile.managed_workflow === true);
 // The presets this project has no copy of yet. They are offered wherever a model is picked.
 const sparePresets = () => state.presets.filter((row) => isCheckpoint(row) && !(state.project?.checkpoints || []).some((r) => r && r.id === row.id));
 const menuProfiles = () => [...allProfiles(), ...sparePresets().map(asProfile)];
 
 // A project renders on its own copy of a preset, so picking one brings the copy in.
 function adoptPreset(id) {
+  if (managedWorkflowMode()) return;
   const preset = sparePresets().find((row) => row.id === id);
   if (preset) state.project.checkpoints = [...(state.project.checkpoints || []), structuredClone(preset)];
 }
@@ -4190,8 +4226,28 @@ async function savePresets(rows, done) {
   renderInspector();
 }
 const profileOf = (id) => allProfiles().find((p) => p.id === id);
-// The model the project renders with: the one it names, or the first one installed, as the server does.
-const projectProfile = () => profileOf(state.project.profile) || state.profiles.find((p) => p.available) || state.profiles[0];
+function recordedProfileTitle(models) {
+  const id = models?.profile;
+  return models?.profile_title || profileOf(id)?.title || (managedWorkflowMode() && ["ahab_pi", "pi_h3"].includes(id) ? "极速 pi-H3 1.5" : "");
+}
+const projectProfile = () => managedWorkflowMode() ? managedProfile()
+  : profileOf(state.project?.profile) || state.profiles.find((profile) => profile.available) || state.profiles[0];
+const effectiveProfile = (clip) => managedWorkflowMode() ? managedProfile() : profileOf(clip?.profile) || projectProfile();
+const allowsReference = (clip, kind) => !managedWorkflowMode() || Boolean(effectiveProfile(clip)?.capabilities?.references?.includes(kind));
+const allowsTailContinuation = (clip) => effectiveProfile(clip)?.capabilities?.continuation_mode === "first_frame";
+
+function managedRenderBlock(clip) {
+  const link = clip?.link;
+  if (clip?.motion || clip?.sprite || clip?.mid_guides?.length
+    || (link && !(link.mode === "extend_after" && link.anchor === "frame" && allowsTailContinuation(clip)))) {
+    return "此镜头含旧工作流的生成设置。可以新建镜头再生成。";
+  }
+  if (!effectiveProfile(clip)?.available) return "二采 MiniMax H3 工作流暂不可用。";
+  const cast = state.project?.cast || [];
+  const people = cast.filter((person) => clip?.cast?.includes(person.id));
+  if (people.some((person) => person.refmod && !person.file)) return "请给已选角色添加参考图，或从镜头移除该角色。";
+  return "";
+}
 
 function choice(label, options, value, onChange) {
   const wrap = document.createElement("label");
@@ -5771,6 +5827,7 @@ async function ensureFormatChoices(project) {
 }
 
 function renderScene(panel, selected = false) {
+  const managed = managedWorkflowMode();
   const head = document.createElement("div");
   head.className = "inspector-head";
   const title = document.createElement("h2");
@@ -5825,7 +5882,7 @@ function renderScene(panel, selected = false) {
   const models = document.createElement("select");
   models.dataset.key = "Model";
   // A project that names no model renders with the first one installed, as the server does.
-  const current = projectProfile()?.id || "hyperflow";
+  const current = projectProfile()?.id || "";
   for (const profile of menuProfiles()) {
     const option = document.createElement("option");
     option.value = profile.id;
@@ -5854,17 +5911,19 @@ function renderScene(panel, selected = false) {
   });
   model.append(modelTitle, models);
   // Every model, with its settings, and the user's own checkpoints, live in one dialog.
-  const manageModels = document.createElement("button");
-  manageModels.type = "button";
-  manageModels.className = "label-action";
-  manageModels.textContent = "模型与参数";
-  manageModels.dataset.key = "Models";
-  manageModels.addEventListener("click", (event) => {
-    event.preventDefault();
-    openModels(null);
-  });
-  modelTitle.classList.add("label-row");
-  modelTitle.append(manageModels);
+  if (!managed) {
+    const manageModels = document.createElement("button");
+    manageModels.type = "button";
+    manageModels.className = "label-action";
+    manageModels.textContent = "模型与参数";
+    manageModels.dataset.key = "Models";
+    manageModels.addEventListener("click", (event) => {
+      event.preventDefault();
+      openModels(null);
+    });
+    modelTitle.classList.add("label-row");
+    modelTitle.append(manageModels);
+  }
   // Format and language side by side: the two things a project is made in.
   const made = document.createElement("div");
   made.className = "pair";
@@ -5874,8 +5933,8 @@ function renderScene(panel, selected = false) {
   }, { placeholder: "英语" }));
   // Text encoder (including Universal Conditioner when installed) sits right in the Model section;
   // Video VAE and full model file overrides stay reachable in the Models dialog.
-  const textEncoders = state.profiles.length ? textEncoderControl({ showHint: true }) : [];
-  const files = state.profiles.length && encoderChoices().length ? [settingRow("settings", "模型文件", modelFilesSummary(), () => {
+  const textEncoders = !managed && state.profiles.length ? textEncoderControl({ showHint: true }) : [];
+  const files = !managed && state.profiles.length && encoderChoices().length ? [settingRow("settings", "模型文件", modelFilesSummary(), () => {
     openModels(null);
     $("modelsBody").querySelector(".model-files")?.scrollIntoView({ block: "start" });
   })] : [];
@@ -5883,8 +5942,12 @@ function renderScene(panel, selected = false) {
     head,
     section("风格", lookFields(), "look"),
     section("画幅", [made, formatHint, ...sizeChoices()], "format"),
-    ...(state.profiles.length ? [section("模型", [model, modelHint, ...textEncoders, ...setupButton(), ...files], "model")] : []),
-    ...[loraSection(), patchSection(), hybridSection(), writingSection(), notesSection()].filter(Boolean),
+    ...(managed ? [section("生成工作流", [Object.assign(document.createElement("p"), {
+      className: "hint",
+      textContent: managedProfile()?.available ? "二采 MiniMax H3 · 支持人物参考图、参考音色和首尾帧。" : "二采 MiniMax H3 工作流暂不可用。",
+    })], "model")] : state.profiles.length ? [section("模型", [model, modelHint, ...textEncoders, ...setupButton(), ...files], "model")] : []),
+    ...(managed ? [] : [loraSection(), patchSection(), hybridSection()]).filter(Boolean),
+    ...[writingSection(), notesSection()].filter(Boolean),
   );
 }
 
@@ -5943,7 +6006,7 @@ function lookFields() {
   const hint = document.createElement("p");
   hint.className = "hint";
   hint.textContent = "已保存的风格可供此 ComfyUI 中的所有项目使用。选择后可在下方编辑风格描述。";
-  return [row, field("所有镜头的风格", state.project.style, (v) => (state.project.style = v), { area: true }), hint];
+  return [row, field(managedWorkflowMode() ? "所有镜头的风格（选填）" : "所有镜头的风格", state.project.style, (v) => (state.project.style = v), { area: true }), hint];
 }
 
 async function saveCurrentLook() {
@@ -5982,7 +6045,8 @@ function sizeChoices() {
   if (!table) return [];
   const names = { small: "小", medium: "中", large: "大", full: "全尺寸", sharp: "锐化" };
   // A sharp final goes through RelayVSR, so it is on offer only where that is installed.
-  const relay = (state.upscalers || []).find((row) => row.id === "relayvsr");
+  const managed = managedWorkflowMode();
+  const relay = !managed && (state.upscalers || []).find((row) => row.id === "relayvsr");
   // A size of the project's own is written "1024x576": what the server takes, checked the same way.
   const own = table.own;
   const ownSize = (name) => {
@@ -5999,10 +6063,11 @@ function sizeChoices() {
     const select = document.createElement("select");
     select.dataset.key = title;
     select.setAttribute("aria-label", title);
-    const usual = table[quality][0].id;
+    const rows = managed ? table[quality].filter((row) => !["full", "sharp"].includes(row.id)) : table[quality];
+    const usual = rows[0].id;
     const mine = ownSize(state.project.sizes?.[quality]);
-    const current = mine ? "own" : table[quality].some((row) => row.id === state.project.sizes?.[quality]) ? state.project.sizes[quality] : usual;
-    for (const row of table[quality]) {
+    const current = mine ? "own" : rows.some((row) => row.id === state.project.sizes?.[quality]) ? state.project.sizes[quality] : usual;
+    for (const row of rows) {
       const option = document.createElement("option");
       option.value = row.id;
       option.textContent = names[row.id] + ", " + row.out[0] + " × " + row.out[1];
@@ -6078,8 +6143,8 @@ function sizeChoices() {
   };
   const hint = document.createElement("p");
   hint.className = "hint";
-  const full = table.final.find((row) => row.id === "full");
-  const sharp = table.final.find((row) => row.id === "sharp");
+  const full = !managed && table.final.find((row) => row.id === "full");
+  const sharp = !managed && table.final.find((row) => row.id === "sharp");
   hint.textContent = "新生成使用此尺寸。尺寸越小，显存占用越低，速度越快。"
     + (full ? " Full samples at " + full.width + " × " + full.height + ", then redraws its last steps at " + full.out[0] + " × " + full.out[1] + "." : "")
     + (sharp ? "锐化档按原尺寸采样一次，经 RelayVSR 放大两倍，再缩到"
@@ -6087,7 +6152,7 @@ function sizeChoices() {
       + (relay && !relay.installed ? " It needs " + relay.missing.join(" and ") + " from " + relay.source + "（Hugging Face）。" : "") : "")
     + (own ? "可自定义宽和高，范围为" + own.min + " to " + own.max + "，间隔为" + own.step
       + "，直接按设定尺寸生成。" : "")
-    + "采样步数可在「模型与参数」里按模型设置。";
+    + (managed ? "" : "采样步数可在「模型与参数」里按模型设置。");
   const pair = document.createElement("div");
   pair.className = "pair";
   pair.append(choice("draft", "草稿尺寸"), choice("final", "成片尺寸"));
@@ -6265,8 +6330,37 @@ function renderInspector() {
   if ($("panelDialog").open) drawPanelDialog();
 }
 
+function shotGenerateActions(clip) {
+  const blocked = managedRenderBlock(clip);
+  if (blocked) {
+    const notice = document.createElement("p");
+    notice.className = "hint";
+    notice.textContent = blocked;
+    return notice;
+  }
+  const actions = document.createElement("div");
+  actions.className = "shot-generate-actions";
+  for (const [quality, label, title] of [["draft", "生成片段", "按项目的草稿尺寸生成当前镜头"],
+    ["final", "生成成片", "按项目的成片尺寸生成当前镜头"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = quality === "draft" ? "primary" : "quiet";
+    button.textContent = label;
+    button.title = title;
+    button.addEventListener("click", async () => {
+      const controls = [...actions.querySelectorAll("button")];
+      controls.forEach(control => { control.disabled = true; });
+      try { await renderClip(clip, quality); }
+      finally { controls.forEach(control => { control.disabled = false; }); }
+    });
+    actions.append(button);
+  }
+  return actions;
+}
+
 function drawInspector() {
   const panel = $("inspBody");
+  const managed = managedWorkflowMode();
   if (audioTrackMode !== null && ["track", "project"].includes(state.tab)) {
     renderTabs([["track", "Track"], ["project", "Project"]]);
     if (state.tab === "track") renderAudioTrack(panel, audioTrackMode);
@@ -6302,7 +6396,8 @@ function drawInspector() {
   else if (clip && clip.kind === "footage") tabs.push(["shot", "Footage"], ["takes", "Takes", clip.takes.length]);
   else if (clip) tabs.push(["shot", "Shot"], ["takes", "Takes", clip.takes.length]);
   if (placed) tabs.push(["timeline", "Timeline"]);
-  tabs.push(["motion", "Motion"], ["project", "Project"]);
+  if (!managed) tabs.push(["motion", "Motion"]);
+  tabs.push(["project", "Project"]);
   const key = person ? "p" + person.id : clip ? "c" + clip.id : bin ? "b" + bin.id : sound ? "s" + sound.id : "";
   if (key !== inspected) {
     if (key && (state.tab === "project" || (person && state.tab === "motion"))) state.tab = "shot";
@@ -6356,6 +6451,19 @@ function drawInspector() {
   row.className = "head-row";
   row.append(name, trashButton("删除镜头", () => deleteClip(clip)));
   head.append(row, line);
+  if (managed && clip.kind !== "footage" && !job) head.append(shotGenerateActions(clip));
+  if (managed && placed && activeTake(clip) && allowsTailContinuation(clip)) {
+    const onward = document.createElement("button");
+    onward.type = "button";
+    onward.className = "quiet";
+    onward.textContent = "从尾帧续拍";
+    onward.title = "以前一段最后可见的一帧作为新镜头的首帧";
+    onward.addEventListener("click", async () => {
+      onward.disabled = true;
+      try { await continueFromTail(placed); } finally { onward.disabled = false; }
+    });
+    head.append(onward);
+  }
 
   const parts = [head];
   if (clip.error && !job) {
@@ -6378,7 +6486,7 @@ function drawInspector() {
     source.textContent = "导入来源：" + (take?.source || take?.file || "文件");
     const about = document.createElement("p");
     about.className = "hint";
-    about.textContent = "在时间线中使用「生成」，可续拍素材、按提示词编辑，或桥接到下一镜头。";
+    about.textContent = managed ? "可在时间线上裁切、调速或添加转场。" : "在时间线中使用「生成」，可续拍素材、按提示词编辑，或桥接到下一镜头。";
     if (state.tab === "timeline") parts.push(section("时间线操作", timelineControls(placed)), clipEnvelopePanel(placed, take));
     else if (state.tab === "shot") parts.push(section("导入素材", [source, about]));
     if (state.tab === "takes" && clip.takes.length) {
@@ -6394,14 +6502,16 @@ function drawInspector() {
       progress.className = "foot-status";
       progress.dataset.status = clip.id;
       progress.textContent = status.text;
-      const cancel = document.createElement("button");
-      cancel.className = "quiet";
-      cancel.textContent = job.upscaled ? "取消放大" : "取消生成";
-      cancel.onclick = () => cancelJob(job);
-      actions.append(cancel);
+      if (!queueUi.pendingOnly()) {
+        const cancel = document.createElement("button");
+        cancel.className = "quiet";
+        cancel.textContent = job.upscaled ? "取消放大" : "取消生成";
+        cancel.onclick = () => cancelJob(job);
+        actions.append(cancel);
+      }
       foot.append(progress);
     } else {
-      if (!finishOff(clip, placed)) {
+      if (!managed && !finishOff(clip, placed)) {
         const range = finishRange(clip, take, placed);
         const finish = document.createElement("button");
         finish.className = "primary";
@@ -6427,8 +6537,10 @@ function drawInspector() {
     panel.replaceChildren(...parts);
     return;
   }
-  if (state.tab === "timeline") parts.push(section("时间线操作", timelineControls(placed)),
-    clipEnvelopePanel(placed, activeTake(clip)), styleMarkersSection(clip));
+  if (state.tab === "timeline") {
+    parts.push(section("时间线操作", timelineControls(placed)), clipEnvelopePanel(placed, activeTake(clip)));
+    if (!managed) parts.push(styleMarkersSection(clip));
+  }
 
   const timing = document.createElement("div");
   timing.className = "two";
@@ -6469,40 +6581,49 @@ function drawInspector() {
   });
   duration.wrap.append(durationHint);
   timing.append(
-    field("镜头语言", clip.camera, (v) => (clip.camera = v), { placeholder: "镜头缓慢推进" }),
+    field(managed ? "镜头语言（选填）" : "镜头语言", clip.camera, (v) => (clip.camera = v), { placeholder: "镜头缓慢推进" }),
     duration.wrap,
   );
-  const happens = field(clip.motion ? "角色或场景说明" : "画面动作", clip.action, (v) => (clip.action = v), {
+  const structured = managed && /^(subject_definitions|integrated_multimodal_description)\s*:/i.test(String(clip.action || "").trim());
+  const happens = field(clip.motion ? "角色或场景说明" : structured ? "H3 提示词" : "画面动作", clip.action, (v) => (clip.action = v), {
     key: clip.motion ? "Character / scene notes" : "What happens",
     big: true,
     placeholder: clip.motion
       ? "可选：简要描述发型、服装或风格。"
       : "按发生顺序描述画面和声音。输入 @ 可引用角色。",
   });
-  happens.querySelector("textarea").dataset.castMention = "visual";
+  const referenceImage = allowsReference(clip, "image");
+  const referenceVoice = allowsReference(clip, "audio");
+  const pictured = (state.project.cast || []).filter((person) => {
+    if (!managed) return person.file || person.refmod;
+    if ((clip.cast || []).includes(person.id)) return person.file || person.refmod;
+    return referenceImage && person.file;
+  });
+  if (referenceImage) happens.querySelector("textarea").dataset.castMention = "visual";
   const happensLabel = happens.querySelector("span");
   happensLabel.classList.add("label-row");
   if (!clip.motion) happensLabel.append(rewriteButton(clip));
-  if (state.tab === "shot" && clip.motion) parts.push(motionSection(clip));
+  if (managed && !clip.motion) happensLabel.append(convertH3Button(clip));
+  if (!managed && state.tab === "shot" && clip.motion) parts.push(motionSection(clip));
   if (state.tab === "shot") parts.push(section("镜头", [
     happens,
     timing,
-    ...(!clip.motion && state.project.cast?.some((p) => p.file || p.refmod) ? castPicker(clip) : []),
+    ...(!clip.motion && pictured.length ? castPicker(clip, pictured, referenceImage) : []),
     ...framesFor(clip),
   ], "shot"));
-  if (state.tab === "shot" && !clip.link && !clip.motion) parts.push(spriteSection(clip));
+  if (!managed && state.tab === "shot" && !clip.link && !clip.motion) parts.push(spriteSection(clip));
   const spriteTake = activeTake(clip);
-  if (spriteTake?.sprite && ["shot", "takes"].includes(state.tab)) parts.push(spritePlayback(clip, spriteTake));
-  if (state.tab === "shot") {
+  if (!managed && spriteTake?.sprite && ["shot", "takes"].includes(state.tab)) parts.push(spritePlayback(clip, spriteTake));
+  if (!managed && state.tab === "shot") {
     parts.push(midGuidesSection(clip));
     if (!placed && clip.style_markers?.length) parts.push(styleMarkersSection(clip));
   }
 
   const voiced = ["speaker", "dialogue", "sound", "music"].filter((k) => String(clip[k] || "").trim()).length;
   const speakerField = field("说话人", clip.speaker, (v) => (clip.speaker = v), {
-    placeholder: (state.project.cast || []).some((p) => p.voice) ? "@" + state.project.cast.find((p) => p.voice).name + "（使用该角色音色）" : "年长的守门人，声音低沉沙哑",
+    placeholder: referenceVoice && (state.project.cast || []).some((p) => p.voice) ? "@" + state.project.cast.find((p) => p.voice).name + "（使用该角色音色）" : "年长的守门人，声音低沉沙哑",
   });
-  speakerField.querySelector("input").dataset.castMention = "voice";
+  if (referenceVoice) speakerField.querySelector("input").dataset.castMention = "voice";
   if (state.tab === "shot") parts.push(disclosure("对白与声音", voiced > 0, voiced ? "已设置 " + voiced + " 项" : "", [
     speakerField,
     field("台词", clip.dialogue, (v) => (clip.dialogue = v), { area: true }),
@@ -6515,7 +6636,9 @@ function drawInspector() {
   ], "speech"));
 
   if (state.tab === "shot") {
-    parts.push(disclosure("按录音生成画面", Boolean(clip.track), clip.track ? "设置" : "", trackSection(clip), "wave"));
+    parts.push(disclosure(managed ? "成片音轨" : "按录音生成画面", Boolean(clip.track), clip.track ? "设置" : "", trackSection(clip, managed), "wave"));
+  }
+  if (!managed && state.tab === "shot") {
     // The clip's own model and LoRAs. The LoRAs, with their strengths and timing, are set in a dialog.
     const own = (clip.loras || []).length;
     const loras = state.loras.length || own
@@ -6523,9 +6646,9 @@ function drawInspector() {
         () => "LoRA 设置 · " + (clipOf(clip.id)?.name || "当前镜头"),
         () => (clipOf(clip.id) ? loraSection(clipOf(clip.id)) : null)))]
       : [];
-    const custom = Boolean(profileOf(clip.profile));
-    parts.push(disclosure("模型与 LoRA", custom || own > 0,
-      [custom ? profileOf(clip.profile).title : "", own ? (own === 1 ? "1 LoRA" : own + " LoRAs") : ""].filter(Boolean).join(", "),
+    const custom = profileOf(clip.profile);
+    parts.push(disclosure("模型与 LoRA", Boolean(custom) || own > 0,
+      [custom?.title || "", own ? (own === 1 ? "1 LoRA" : own + " LoRAs") : ""].filter(Boolean).join(", "),
       [...clipModel(clip), ...loras], "model"));
   }
 
@@ -6553,13 +6676,15 @@ function drawInspector() {
     progress.className = "foot-status";
     progress.dataset.status = clip.id;
     progress.textContent = status.text;
-    const cancel = document.createElement("button");
-    cancel.className = "quiet";
-    cancel.textContent = "取消生成";
-    cancel.addEventListener("click", () => cancelJob(job));
-    actions.append(cancel);
+    if (!queueUi.pendingOnly()) {
+      const cancel = document.createElement("button");
+      cancel.className = "quiet";
+      cancel.textContent = "取消生成";
+      cancel.addEventListener("click", () => cancelJob(job));
+      actions.append(cancel);
+    }
     foot.append(progress);
-  } else {
+  } else if (!managed) {
     const primaryQuality = clip.takes.length ? "final" : "draft";
     for (const [quality, label] of [["draft", "生成草稿"], ["final", "生成成片"]]) {
       const button = document.createElement("button");
@@ -6583,13 +6708,14 @@ function drawInspector() {
     }
     upscale = upscaleControls(clip);
   }
-  foot.append(actions);
+  if (actions.childElementCount) foot.append(actions);
   if (upscale) foot.append(upscale);
-  parts.push(foot);
+  if (foot.childElementCount) parts.push(foot);
   panel.replaceChildren(...parts);
 }
 
 function upscaleControls(clip) {
+  if (managedWorkflowMode()) return null;
   const shown = activeTake(clip);
   const upscalers = (state.upscalers || []).filter((row) => row.installed || row.experimental);
   if (!shown || shown.upscaled || (!["final", "footage"].includes(shown.quality) && clip.kind !== "footage") || !upscalers.length) return null;
@@ -6729,7 +6855,7 @@ function versions(clip) {
     const editLabel = take.edit?.motion ? " · 动作迁移 · " : take.edit ? " · 提示词编辑 · " : " · ";
     const qualityLabel = takeQualityLabel(take);
     label.textContent = "版本 " + (index + 1) + editLabel + qualityLabel;
-    const madeWith = take.models?.profile_title || profileOf(take.models?.profile)?.title;
+    const madeWith = recordedProfileTitle(take.models);
     const patched = (take.models?.patches || []).map((row) => patchOf(row.node)?.title || row.node);
     if (take.edit) label.title = take.edit.prompt;
     else if (madeWith) label.title = "生成配置：" + madeWith + (take.models?.steps ? ", " + take.models.steps + "步，" + take.models.sampler : "")
@@ -6767,9 +6893,11 @@ function versions(clip) {
   }, !alternate, "", "拖动播放器中的分隔线，对比两个版本");
   compare.dataset.compareToggle = "";
   compare.setAttribute("aria-pressed", String(Boolean(comparison)));
-  button("用提示词编辑", () => openPromptEdit(clip), Boolean(jobFor(clip.id)));
-  const motionOff = motionUnavailable(clip);
-  button("动作迁移", () => openMotionTransfer(clip), Boolean(motionOff), "", motionOff);
+  if (!managedWorkflowMode()) {
+    button("用提示词编辑", () => openPromptEdit(clip), Boolean(jobFor(clip.id)));
+    const motionOff = motionUnavailable(clip);
+    button("动作迁移", () => openMotionTransfer(clip), Boolean(motionOff), "", motionOff);
+  }
   if (clip.kind !== "footage") {
     button("保留种子", () => {
       checkpoint();
@@ -6831,7 +6959,7 @@ function takeParamSections(clip, take) {
   push("生成", renderRows);
 
   // 2. Model
-  const profileName = m.profile_title || profileOf(m.profile)?.title || m.profile || "";
+  const profileName = recordedProfileTitle(m) || m.profile || "";
   const modelRows = [
     profileName ? { key: "profile", label: "模型预设", value: profileName } : null,
     m.unet ? { key: "unet", label: "扩散模型", value: m.unet } : null,
@@ -7010,7 +7138,7 @@ function takeSummaryStrip(clip, current, comparison) {
     const idx = clip.takes.indexOf(current) + 1;
     title.textContent = `版本 ${idx} 的参数`;
     body.append(title);
-    const profileName = m.profile_title || profileOf(m.profile)?.title || (m.unet ? fileName(m.unet) : "");
+    const profileName = recordedProfileTitle(m) || (m.unet ? fileName(m.unet) : "");
     if (profileName) addChip(profileName);
     if (m.hybrid) addChip("混合模型 " + m.hybrid.blocks + " (" + m.hybrid.scope + ")", "accent");
     else if (m.checkpoint) addChip(m.checkpoint);
@@ -7072,12 +7200,14 @@ function restoreTakeSettings(clip, take) {
     clip.seed = take.seed;
     restored.push("seed " + take.seed);
   }
-  if (m.profile && profileOf(m.profile)) {
-    if (clip.profile) clip.profile = m.profile;
-    else state.project.profile = m.profile;
-    restored.push("profile " + (m.profile_title || profileOf(m.profile).title));
-  } else if (m.profile) {
-    warnings.push("profile '" + m.profile + "' not found");
+  if (!managedWorkflowMode() && m.profile) {
+    if (profileOf(m.profile)) {
+      if (clip.profile) clip.profile = m.profile;
+      else state.project.profile = m.profile;
+      restored.push("profile " + recordedProfileTitle(m));
+    } else {
+      warnings.push("profile '" + m.profile + "' not found");
+    }
   }
   if (m.lora && m.lora_strength !== undefined) {
     state.project.realism = m.lora_strength;
@@ -7296,7 +7426,7 @@ function openTakeDetails(clip, takeA, takeB = null) {
   });
   foot.append(copyBtn);
 
-  if (clip.kind !== "footage") {
+  if (clip.kind !== "footage" && !managedWorkflowMode()) {
     const spacer = document.createElement("span");
     spacer.className = "spacer";
     foot.append(spacer);
@@ -7618,7 +7748,8 @@ function takeUse(item) {
 }
 
 function framesFor(clip) {
-  const slots = [["first", "First frame"], ["last", "Last frame"]].filter(([side]) => frameUsable(clip, side));
+  const frames = managedWorkflowMode() ? [["first", "首帧图"], ["last", "尾帧图"]] : [["first", "First frame"], ["last", "Last frame"]];
+  const slots = frames.filter(([side]) => frameUsable(clip, side));
   if (!slots.length) return [];
   const row = document.createElement("div");
   row.className = "frames";
@@ -8742,6 +8873,11 @@ function styleMarkersSection(clip) {
 }
 
 function renderStyleMarkers() {
+  const lane = $("laneStyle");
+  if (managedWorkflowMode()) {
+    lane.replaceChildren();
+    return;
+  }
   const markers = [];
   for (const item of sorted()) {
     const clip = clipOf(item.clip);
@@ -8798,7 +8934,7 @@ function renderStyleMarkers() {
       markers.push(button);
     }
   }
-  $("laneStyle").replaceChildren(...markers);
+  lane.replaceChildren(...markers);
 }
 
 /* Frame strips and waveforms, made once per render on the server */
@@ -9493,7 +9629,7 @@ async function addSoundFiles(files, atFrame = null) {
 }
 
 async function addSound() {
-  const file = await pickFile($("soundFile"));
+  const [file] = await pickEditorMedia("audio", "soundFile");
   if (!file) return;
   await addSoundFiles([file], state.playhead);
 }
@@ -9959,7 +10095,7 @@ function renderTimeline() {
     const before = order[i];
     const after = order[i + 1];
     const space = px(after.start - itemEnd(before));
-    if (space < 40 || !bridgeable(before, after)) continue;
+    if (space < 40 || managedWorkflowMode() || !bridgeable(before, after)) continue;
     const hint = document.createElement("div");
     hint.className = "gap-hint";
     hint.style.left = px(itemEnd(before)) + "px";
@@ -10665,30 +10801,54 @@ function renderSize() {
   return [2 * Math.round(shape[0] / 2), 2 * Math.round(shape[1] / 2)];
 }
 
+// The player can display proxy media that the browser will not let an effect worker read.
+const effectBlockedSource = new WeakMap();
+
+async function effectBelowBitmap(work, video, item, seconds, fullSize = false) {
+  const clip = clipOf(item.clip), take = activeTake(clip);
+  if (!take) return null;
+  const url = viewUrl(take.file, take.subfolder);
+  if (video.dataset.url === url && video.readyState >= 2 && !video.seeking && effectBlockedSource.get(video) !== url) {
+    try {
+      drawPlacement(work, video, item.crop);
+      // createImageBitmap can preserve canvas taint. Probe before attempting to transfer the bitmap.
+      work.getImageData(0, 0, 1, 1);
+      return await createImageBitmap(work.canvas);
+    } catch (error) {
+      if (error.name !== "SecurityError") throw error;
+      effectBlockedSource.set(video, url);
+      work.canvas.width = work.canvas.width;
+    }
+  }
+  const picture = await createImageBitmap(await fetchPreviewFrame(clip, take, seconds, fullSize));
+  try {
+    drawPlacement(work, picture, item.crop);
+    return await createImageBitmap(work.canvas);
+  } finally {
+    picture.close();
+  }
+}
+
 // The picture under the playhead, as the viewer is showing it.
-async function belowNow(w, h) {
-  if (!front.classList.contains("show")) return null;
-  if (front.seeking || front.readyState < 2) {
+async function belowNow(w, h, frame) {
+  const item = leading(frame);
+  if (!item || !sourceOf(item)) return null;
+  const video = front;
+  if (video.dataset.url === sourceOf(item) && (video.seeking || video.readyState < 2)) {
     // A long clip takes a moment to land on a frame it was just sent to: wait for it, but not for ever.
     await new Promise((resolve) => {
       const done = () => {
-        front.removeEventListener("seeked", done);
-        front.removeEventListener("canplay", done);
+        video.removeEventListener("seeked", done);
+        video.removeEventListener("canplay", done);
         resolve();
       };
-      front.addEventListener("seeked", done);
-      front.addEventListener("canplay", done);
+      video.addEventListener("seeked", done);
+      video.addEventListener("canplay", done);
       setTimeout(done, 2000);
     });
   }
-  if (front.readyState < 2 || !front.videoWidth) return null;
-  try {
-    const canvas = new OffscreenCanvas(w, h);
-    drawPlacement(canvas.getContext("2d"), front, leading(Math.floor(state.playhead))?.crop);
-    return await createImageBitmap(canvas);
-  } catch (_) {
-    return null;
-  }
+  const canvas = new OffscreenCanvas(w, h);
+  return effectBelowBitmap(canvas.getContext("2d"), video, item, sourceSeconds(item, frame) + STILL);
 }
 
 function showEffectError() {
@@ -10737,7 +10897,7 @@ async function previewEffect() {
           await fx.runtime.setParams(e.params || {});
           fx.params = params;
         }
-        const bitmap = await fx.runtime.frame(want.frame - e.start, await belowNow(w, h));
+        const bitmap = await fx.runtime.frame(want.frame - e.start, await belowNow(w, h, want.frame));
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w;
           canvas.height = h;
@@ -10910,23 +11070,27 @@ async function exactBelow(frame, w, h, work) {
   const item = leading(frame);
   const url = item && frame < itemEnd(item) ? sourceOf(item) : null;
   if (!url) return null;
-  if (fxSource.dataset.url !== url) {
-    fxSource.dataset.url = url;
-    fxSource.src = url;
-    await new Promise((resolve, reject) => {
-      fxSource.addEventListener("loadeddata", resolve, { once: true });
-      fxSource.addEventListener("error", () => reject(new Error("无法读取下方的片段")), { once: true });
-    });
-  }
   const seconds = sourceSeconds(item, frame) + 0.5 / FPS;      // the middle of the frame, clear of rounding
-  if (Math.abs(fxSource.currentTime - seconds) > 1e-4) {
-    await new Promise((resolve) => {
-      fxSource.addEventListener("seeked", resolve, { once: true });
-      fxSource.currentTime = seconds;
-    });
+  if (effectBlockedSource.get(fxSource) !== url) {
+    if (fxSource.dataset.url !== url) {
+      fxSource.dataset.url = url;
+      fxSource.src = url;
+      await new Promise((resolve) => {
+        fxSource.addEventListener("loadeddata", resolve, { once: true });
+        fxSource.addEventListener("error", () => {
+          effectBlockedSource.set(fxSource, url);
+          resolve();
+        }, { once: true });
+      });
+    }
+    if (effectBlockedSource.get(fxSource) !== url && Math.abs(fxSource.currentTime - seconds) > 1e-4) {
+      await new Promise((resolve) => {
+        fxSource.addEventListener("seeked", resolve, { once: true });
+        fxSource.currentTime = seconds;
+      });
+    }
   }
-  drawPlacement(work, fxSource, item.crop);
-  return createImageBitmap(work.canvas);
+  return effectBelowBitmap(work, fxSource, item, seconds, true);
 }
 
 // Renders a VFX clip: every frame drawn by its code over the exact picture below, sent to the server, made into a take.
@@ -12122,38 +12286,166 @@ async function shrinkPicture(source) {
   return made;
 }
 
-const writerCast = () => (state.project.cast || []).filter((person) => person.file && person.name).slice(0, WRITER_CAST_MOST);
+const writerCast = () => (state.project.cast || []).filter((person) => person.file && person.name)
+  .slice(0, state.managedWriter ? state.managedWriter.max_pictures - WRITER_ADDED_MOST : WRITER_CAST_MOST);
 
 async function writerPictures() {
   const rows = [];
   for (const person of writerCast()) rows.push({ label: "@" + person.name + ", a cast member: how they look", ...(await shrinkPicture(assetUrl(person))) });
-  for (const added of writing.added) rows.push({ label: "A picture the user added" + (added.name ? ": " + added.name : ""), ...(await shrinkPicture(added.blob)) });
+  for (const added of writing.added) rows.push({ label: "A writing reference picture" + (added.name ? ": " + added.name : ""), ...(await shrinkPicture(added.source)) });
   return rows;
 }
 
-function addWriterPicture(blob, name) {
+function writerPicture(source, name) {
+  return {source, name: name || "", thumb: typeof source === "string" ? source : URL.createObjectURL(source)};
+}
+
+function writerExamplePicture(reference) {
+  if (!reference) return null;
+  let source = reference.file ? assetUrl(reference) : "";
+  if (reference.url) {
+    try {
+      const url = new URL(reference.url, location.href);
+      if (url.origin === location.origin && /^https?:$/.test(url.protocol)) source = url.href;
+    } catch (_) {}
+  }
+  return source ? writerPicture(source, reference.name || "杯子参考图") : null;
+}
+
+function addWriterPicture(source, name) {
   if (writing.added.length >= WRITER_ADDED_MOST) return toast("Up to " + WRITER_ADDED_MOST + " added pictures. Remove one first.", true);
-  writing.added.push({ blob, name: name || "", thumb: URL.createObjectURL(blob) });
+  writing.added.push(writerPicture(source, name));
   writing.draw?.();
+}
+
+function workbenchMediaPickerURL() {
+  if (!managedWorkflowMode()) return null;
+  const embedded = window.parent !== window && new URLSearchParams(location.search).get("embed") === "ahab";
+  const configured = state.managedWriter?.picker_url || (embedded ? new URL("../", location.href).href : "");
+  if (!configured) return null;
+  const picker = new URL(configured, location.href);
+  if (!/^https?:$/.test(picker.protocol) || picker.username || picker.password) throw new Error("素材选择器地址无效。");
+  return picker;
+}
+
+function pickedWorkbenchFile(blob, name, kind) {
+  if (!(blob instanceof Blob) || !blob.size || typeof name !== "string" || !name.trim()) return null;
+  const filename = name.split(/[/\\]/).at(-1);
+  const acceptedMime = kind === "audio" ? /^audio\//i : /^image\/(?:png|jpeg|webp)$/i;
+  const acceptedExtension = kind === "audio" ? AUDIO_EXT : PICTURE_EXT;
+  const genericMime = !blob.type || blob.type === "application/octet-stream";
+  if (!acceptedMime.test(blob.type) && !(genericMime && acceptedExtension.test(filename))) return null;
+  return new File([blob], filename, {type: blob.type});
+}
+
+function pickWorkbenchMedia(picker, kind) {
+  const requestId = crypto.randomUUID?.() || `${uid("wp")}-${Date.now()}`;
+  picker.searchParams.set("ahab-editor-picker", requestId);
+  picker.searchParams.set("ahab-picker-kind", kind);
+  const dialog = document.createElement("dialog");
+  dialog.className = "keys";
+  dialog.style.width = "min(1020px, calc(100vw - 32px))";
+  dialog.setAttribute("aria-labelledby", "writer-picker-title");
+  const header = document.createElement("div");
+  header.className = "keys-head";
+  const title = document.createElement("h2");
+  title.id = "writer-picker-title";
+  title.textContent = kind === "audio" ? "选择音频" : "选择图片";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "quiet";
+  close.textContent = "取消";
+  close.addEventListener("click", () => dialog.close());
+  header.append(title, close);
+  const frame = document.createElement("iframe");
+  frame.title = "ComfyUI 素材选择器";
+  Object.assign(frame.style, {display: "block", width: "100%", height: "min(75dvh, 690px)", border: "0"});
+  dialog.append(header, frame);
+  return new Promise((resolve, reject) => {
+    const listeners = new AbortController();
+    let result = null;
+    let failure;
+    window.addEventListener("message", (event) => {
+      const message = event.data;
+      if (event.origin !== picker.origin || event.source !== frame.contentWindow
+        || message?.type !== "h3-editor-media-picked" || message.requestId !== requestId || message.kind !== kind) return;
+      if (message.error) failure = new Error(String(message.error));
+      else if (!message.cancelled) {
+        result = pickedWorkbenchFile(message.blob, message.name, kind);
+        if (!result) failure = new Error(kind === "audio" ? "素材选择器未返回有效音频。" : "素材选择器未返回有效图片。");
+      }
+      dialog.close();
+    }, {signal: listeners.signal});
+    dialog.addEventListener("close", () => {
+      listeners.abort();
+      dialog.remove();
+      if (failure) reject(failure);
+      else resolve(result);
+    }, {once: true});
+    frame.src = picker.href;
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+async function pickEditorMedia(kind, fallback, {multiple = false} = {}) {
+  const folder = state.folder;
+  try {
+    const picker = workbenchMediaPickerURL();
+    const files = picker ? [await pickWorkbenchMedia(picker, kind)].filter(Boolean) : await pickFiles($(fallback), {multiple});
+    return state.folder === folder ? files : [];
+  } catch (error) {
+    toast(error.message, true);
+    return [];
+  }
+}
+
+async function fetchPreviewFrame(clip, take, mediaTime, fullSize = false) {
+  const frame = Math.max(0, Math.min(take.frames - 1, Math.floor(mediaTime * FPS + 0.0001)));
+  const params = new URLSearchParams({ clip: clip.id, take: take.id, frame });
+  if (fullSize) params.set("full", "1");
+  const response = await fetch(serverURL("/h3take/api/project/" + encodeURIComponent(state.folder) + "/preview-frame?" + params));
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
+    throw new Error("无法截取当前预览帧，请重新载入片段后再试。");
+  }
+  return response.blob();
 }
 
 // The frame the viewer shows right now, as a picture.
 async function viewerPicture() {
-  const video = [...document.querySelectorAll("#screen video.show")].pop();
-  if (!video || video.readyState < 2 || !video.videoWidth) throw new Error("The viewer shows no frame. Move the playhead over a rendered clip.");
+  const visible = Array.from(document.querySelectorAll("#screen video:is(.show,.under)"))
+    .filter(video => video.readyState >= 2 && video.videoWidth && !video.seeking);
+  const video = visible.includes(front) ? front : visible[0];
+  if (!video) throw new Error("请将播放头停在已加载的成片画面上，再添加当前预览帧。");
+  const mediaTime = video._shown?.url === video.dataset.url ? video._shown.media : video.currentTime;
+  const url = video.dataset.url;
   const canvas = document.createElement("canvas");
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
-  canvas.getContext("2d").drawImage(video, 0, 0);
-  return new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.92));
+  try {
+    canvas.getContext("2d").drawImage(video, 0, 0);
+    return await new Promise((resolve, reject) => canvas.toBlob(
+      blob => blob ? resolve(blob) : reject(new Error("无法读取当前预览帧。")), "image/jpeg", 0.92));
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+  }
+  // A proxy may allow playback but make its video unreadable by the browser canvas.
+  // Use the rendered take and media time that were visible when this button was pressed.
+  for (const clip of state.project.clips) {
+    const take = clip.takes.find(row => viewUrl(row.file, row.subfolder) === url);
+    if (!take) continue;
+    return fetchPreviewFrame(clip, take, mediaTime);
+  }
+  throw new Error("当前画面没有可截取的成片版本。");
 }
 
 function picturesStrip() {
+  const managed = managedWorkflowMode();
   const box = document.createElement("div");
   box.className = "writer-pictures";
   const head = document.createElement("span");
   head.className = "writer-pictures-head";
-  head.textContent = "Pictures it sees";
+  head.textContent = managed ? "写作参考图（选填）" : "Pictures it sees";
   const thumbs = document.createElement("div");
   thumbs.className = "writer-thumbs";
   const hint = document.createElement("p");
@@ -12172,7 +12464,7 @@ function picturesStrip() {
       const drop = document.createElement("button");
       drop.type = "button";
       drop.className = "writer-thumb-remove";
-      drop.setAttribute("aria-label", "Remove this picture");
+      drop.setAttribute("aria-label", managed ? "移除此参考图" : "Remove this picture");
       drop.textContent = "\u00d7";
       drop.addEventListener("click", remove);
       figure.append(drop);
@@ -12191,28 +12483,42 @@ function picturesStrip() {
   writing.draw = () => {
     const cast = writerCast();
     thumbs.replaceChildren(
-      ...cast.map((person) => tile(assetUrl(person), "@" + person.name, "Always sent: how @" + person.name + " looks")),
-      ...writing.added.map((added, index) => tile(added.thumb, added.name || "Added", "Sent with this request", () => {
+      ...cast.map((person) => tile(assetUrl(person), "@" + person.name, managed ? "角色参考图" : "Always sent: how @" + person.name + " looks")),
+      ...writing.added.map((added, index) => tile(added.thumb, added.name || (managed ? "参考图" : "Added"), managed ? "随此请求发送" : "Sent with this request", () => {
         URL.revokeObjectURL(added.thumb);
         writing.added.splice(index, 1);
         writing.draw();
       })),
       ...(writing.added.length < WRITER_ADDED_MOST ? [
-        adder("Add picture", "Upload a picture for the model to look at", async () => {
-          const file = await pickFile($("frameFile"));
-          if (file) addWriterPicture(file, file.name);
-        }),
-        adder("Playhead frame", "Add the frame the viewer shows", async () => {
+        adder(managed ? "添加图片" : "Add picture", managed ? "选择图片供写作模型参考" : "Upload a picture for the model to look at", async (event) => {
+          const button = event.currentTarget;
+          const current = writing.added;
+          const folder = state.folder;
+          button.disabled = true;
           try {
-            addWriterPicture(await viewerPicture(), "Frame at " + timecode(state.playhead));
+            const [file] = await pickEditorMedia("image", "frameFile");
+            if (!file || current !== writing.added || folder !== state.folder || !$("writer").open) return;
+            addWriterPicture(file, file.name);
+          } catch (error) {
+            writerNote(error.message, true);
+          } finally {
+            button.disabled = false;
+            if ($("writer").open) (button.isConnected ? button : box.querySelector(".writer-thumb-add"))?.focus();
+          }
+        }),
+        adder(managed ? "当前预览帧" : "Playhead frame", managed ? "使用预览画面作为参考图" : "Add the frame the viewer shows", async () => {
+          try {
+            const label = timecode(viewing() ? state.sourceFrame : state.playhead);
+            addWriterPicture(await viewerPicture(), (managed ? "预览帧 " : "Frame at ") + label);
           } catch (error) {
             toast(error.message, true);
           }
         }),
       ] : []),
     );
-    hint.textContent = (cast.length ? "The cast's pictures always go with it. " : "")
-      + "Drop, paste or add a picture of a place, a product or a frame, and the model writes from what it shows.";
+    hint.textContent = managed ? "可拖入或粘贴场景、道具或画面截图。"
+      : (cast.length ? "The cast's pictures always go with it. " : "")
+        + "Drop, paste or add a picture of a place, a product or a frame, and the model writes from what it shows.";
   };
   writing.draw();
   dropTarget(box, (file) => addWriterPicture(file, file.name), "a picture for the model");
@@ -12496,7 +12802,11 @@ function shotCard(shot, title = null) {
 // The writing dialog, for one clip or for a list of new ones. run asks the model and returns
 // what it wrote, show draws that, and apply puts it into the project.
 function openWriter(job) {
-  if (!writer.ready()) return openWriterSetup(() => openWriter(job));
+  const managed = managedWorkflowMode();
+  const models = managed ? state.managedWriter?.models || [] : [];
+  if (!writer.ready() && !models.some(model => model.available)) {
+    return managed ? toast("内置写作模型暂未就绪。", true) : openWriterSetup(() => openWriter(job));
+  }
   writing.made = null;
   $("writerTitle").textContent = job.title;
   // Which model writes, with a way to choose another without leaving for the Project tab.
@@ -12504,20 +12814,42 @@ function openWriter(job) {
   const using = document.createElement("div");
   using.className = "writer-using";
   const named = document.createElement("span");
-  named.textContent = "Uses " + given.model + (writer.provider(given.type).local ? ", run by this ComfyUI." : " on " + writer.provider(given.type).title + ".");
-  const change = document.createElement("button");
-  change.className = "quiet small";
-  change.textContent = "Change";
-  change.title = "Choose another model or provider";
-  change.addEventListener("click", () => {
-    if (writing.busy) return;
-    $("writer").close();
-    openWriterSetup(() => openWriter(job));
-  });
-  using.append(named, change);
+  named.textContent = managed ? "内置写作模型 · " + given.model
+    : "Uses " + given.model + (writer.provider(given.type).local ? ", run by this ComfyUI." : " on " + writer.provider(given.type).title + ".");
+  let modelSelect;
+  if (models.length) {
+    const label = document.createElement("label");
+    label.className = "writer-managed-model";
+    const title = document.createElement("span");
+    title.textContent = "写作模型";
+    modelSelect = document.createElement("select");
+    for (const model of models) {
+      const option = new Option(model.label + (model.available ? "" : "（暂不可用）"), model.id);
+      option.disabled = !model.available;
+      modelSelect.append(option);
+    }
+    modelSelect.value = given.model_id || (models.find(model => model.available)?.id || models[0].id);
+    modelSelect.addEventListener("change", () => writer.setManagedModel(modelSelect.value));
+    label.append(title, modelSelect);
+    using.append(label);
+  } else using.append(named);
+  if (!managed) {
+    const change = document.createElement("button");
+    change.className = "quiet small";
+    change.textContent = "Change";
+    change.title = "Choose another model or provider";
+    change.addEventListener("click", () => {
+      if (writing.busy) return;
+      $("writer").close();
+      openWriterSetup(() => openWriter(job));
+    });
+    using.append(change);
+  }
   for (const added of writing.added) URL.revokeObjectURL(added.thumb);
-  writing.added = [];
-  $("writerAsk").replaceChildren(...job.fields, picturesStrip(), using);
+  writing.draw = null;
+  const reference = writerExamplePicture(job.reference);
+  writing.added = reference ? [reference] : [];
+  $("writerAsk").replaceChildren(...job.fields, ...(job.pictures === false ? [] : [picturesStrip()]), using);
   for (const area of $("writerAsk").querySelectorAll("textarea")) area.dataset.castMention = "all";
   $("writerPreview").replaceChildren();
   $("writerGo").textContent = job.go;
@@ -12526,23 +12858,31 @@ function openWriter(job) {
   writerNote("");
   $("writerGo").onclick = async () => {
     if (writing.busy) return;
+    if (managed && !writer.ready()) return writerNote("所选内置模型暂未就绪。", true);
     writing.busy = true;
     $("writerGo").disabled = true;
     $("writerUse").disabled = true;
-    writerNote("Writing. A local model can take a minute.");
+    if (modelSelect) modelSelect.disabled = true;
+    writerNote(managed ? "正在提交写作任务…" : "Writing. A local model can take a minute.");
     const folder = state.folder;
+    const onStatus = managed ? (status) => {
+      if (folder !== state.folder || !$("writer").open) return;
+      const stage = typeof status === "string" ? status : status?.stage;
+      if (stage === "queued") writerNote("写作任务已排队，等待 ComfyUI 执行…");
+      if (stage === "running") writerNote("正在编写镜头内容…");
+    } : undefined;
     try {
-      const pictures = await writerPictures();
-      if (pictures.length) writerNote("Writing, with " + pictures.length + (pictures.length === 1 ? " picture" : " pictures") + ". A local model can take a minute.");
-      const made = await job.run(pictures);
+      const pictures = job.pictures === false ? [] : await writerPictures();
+      if (!managed && pictures.length) writerNote("Writing, with " + pictures.length + (pictures.length === 1 ? " picture" : " pictures") + ". A local model can take a minute.");
+      const made = await job.run(pictures, onStatus);
       if (folder !== state.folder || !$("writer").open) return;
       writing.made = made;
       $("writerPreview").replaceChildren(...job.show(made));
       $("writerUse").textContent = job.use(made);
       $("writerUse").disabled = false;
-      $("writerGo").textContent = "Write again";
+      $("writerGo").textContent = managed ? "重新编写" : "Write again";
       const seen = writer.lastSeen();
-      writerNote("Read it before you use it. Nothing has changed yet."
+      writerNote(managed ? "请先检查结果，再应用到时间线。" : "Read it before you use it. Nothing has changed yet."
         + (seen.blind ? " This model takes no pictures, so it wrote from the text alone." : seen.pictures ? " It was sent " + seen.pictures + (seen.pictures === 1 ? " picture" : " pictures") + "; a model that cannot see writes from the text." : "")
         + freedNote(seen.freed));
     } catch (error) {
@@ -12550,6 +12890,7 @@ function openWriter(job) {
     } finally {
       writing.busy = false;
       $("writerGo").disabled = false;
+      if (modelSelect) modelSelect.disabled = false;
     }
   };
   $("writerUse").onclick = () => {
@@ -12571,62 +12912,132 @@ function neighbours(clip) {
 }
 
 // Cast members with a picture or a RefMod join a clip's cast when its text places them.
-function castIn(text) {
+function castIn(text, clip) {
+  if (!allowsReference(clip, "image")) return [];
   return (state.project.cast || [])
-    .filter((person) => (person.file || person.refmod) && person.name && String(text).split("@" + person.name).slice(1).some((rest) => !/^[\w-]/.test(rest)))
+    .filter((person) => (person.file || (!managedWorkflowMode() && person.refmod)) && person.name
+      && String(text).split("@" + person.name).slice(1).some((rest) => !/^[\w-]/.test(rest)))
     .map((person) => person.id);
 }
 
 function openRewrite(clip) {
+  const managed = managedWorkflowMode();
   const empty = !String(clip.action || "").trim();
-  const directions = plainField(empty ? "What is this shot" : "What should change", "", {
+  const directions = plainField(managed ? (empty ? "镜头构想" : "修改要求（选填）") : (empty ? "What is this shot" : "What should change"), "", {
     area: true,
-    placeholder: empty ? "A keeper climbs the lighthouse stairs at dusk, out of breath." : "Leave empty to tighten it as it is. Or: make it night, slow the camera, add a line.",
+    placeholder: managed ? (empty ? "例如，守塔人在傍晚气喘吁吁地登上灯塔。" : "例如，改成夜景，镜头推进慢一点。")
+      : (empty ? "A keeper climbs the lighthouse stairs at dusk, out of breath." : "Leave empty to tighten it as it is. Or: make it night, slow the camera, add a line."),
   });
   openWriter({
-    title: (empty ? "Write " : "Rewrite ") + clip.name,
+    title: (managed ? (empty ? "编写镜头 · " : "改写镜头 · ") : (empty ? "Write " : "Rewrite ")) + clip.name,
     fields: [directions.wrap],
-    go: empty ? "Write" : "Rewrite",
-    use: () => "Use it",
-    run: (pictures) => writer.rewrite({ project: state.project, clip, ...neighbours(clip), directions: directions.input.value, pictures }),
+    go: managed ? (empty ? "编写镜头" : "改写镜头") : (empty ? "Write" : "Rewrite"),
+    use: () => managed ? "应用到当前镜头" : "Use it",
+    run: (pictures, onStatus) => writer.rewrite({ project: state.project, clip, ...neighbours(clip), directions: directions.input.value, pictures, onStatus }),
     show: (made) => [shotCard(made)],
     apply: (made) => {
       const live = clipOf(clip.id);
       if (!live) return;
       checkpoint();
       for (const key of writer.FIELDS) live[key] = made[key];
-      const placed = castIn(made.action).filter((id) => !(live.cast || []).includes(id));
+      const placed = castIn(made.action, live).filter((id) => !(live.cast || []).includes(id));
       if (placed.length) live.cast = [...(live.cast || []), ...placed];
       save();
       renderAll();
-      toast((empty ? "Wrote " : "Rewrote ") + live.name + ". Ctrl+Z brings the old text back.");
+      toast(managed ? "已更新「" + live.name + "」的镜头内容。" : (empty ? "Wrote " : "Rewrote ") + live.name + ". Ctrl+Z brings the old text back.");
     },
   });
 }
 
-function openWriteShots() {
-  const brief = plainField("Describe the video", "", {
+function openConvertH3(clip) {
+  const source = plainField("自然语言描述", clip.action, { area: true,
+    placeholder: "描述当前镜头里的画面、动作、台词或声音。" });
+  const directions = plainField("补充要求（选填）", "", { area: true });
+  const result = plainField("H3 提示词", "", { area: true });
+  result.input.rows = 9;
+  result.input.addEventListener("input", () => { $("writerUse").disabled = !result.input.value.trim(); });
+  openWriter({
+    title: "转成 H3 提示词",
+    pictures: false,
+    fields: [source.wrap, directions.wrap],
+    go: "生成 H3 提示词",
+    use: () => "应用到当前镜头",
+    run: async (_, onStatus) => {
+      if (!source.input.value.trim()) throw new Error("请先填写自然语言描述。");
+      const folder = state.folder;
+      await flush();
+      if (folder !== state.folder) throw new Error("项目已切换，请重新打开要转换的镜头。");
+      return writer.convertH3({ folder, project: state.project, clip: { ...(clipOf(clip.id) || clip), action: source.input.value.trim() },
+        directions: directions.input.value, onStatus });
+    },
+    show: (prompt) => {
+      result.input.value = prompt;
+      return [result.wrap];
+    },
+    apply: () => {
+      const live = clipOf(clip.id);
+      const prompt = result.input.value.trim();
+      if (!live || !prompt) return;
+      checkpoint();
+      live.action = prompt;
+      save();
+      renderAll();
+      toast("已将 H3 提示词应用到当前镜头。");
+    },
+  });
+}
+
+function convertH3Button(clip) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "label-tool";
+  button.textContent = "转成 H3 提示词";
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    openConvertH3(clip);
+  });
+  return button;
+}
+
+function openWriteShots(continuation = false) {
+  const managed = managedWorkflowMode();
+  const title = continuation ? "智能续写" : managed ? "写分镜" : "Write shots";
+  const predecessor = continuation ? [...sorted()].sort((a, b) => itemEnd(a) - itemEnd(b)).slice(-3).map(item => clipOf(item.clip)).filter(Boolean) : [];
+  const last = predecessor.at(-1);
+  if (continuation && !last) return toast("请先在时间线上放一个镜头，再续写。", true);
+  const example = state.managedWriter?.default_example;
+  const defaultExample = example && example.project === state.folder ? example : null;
+  const exampleBrief = continuation ? "陌生客人推门进来，店主停下手里的动作。"
+    : "清晨的茶馆里，店主擦拭一只陶瓷杯，把它放在木桌上。一位客人推门进来，问：‘还有热茶吗？’店主抬头说：‘有，刚泡好。’屋里能听见杯底碰桌和木门轻响。";
+  const brief = plainField(continuation ? "接下来发生什么（选填）" : managed ? "故事梗概" : "Describe the video", defaultExample ? exampleBrief : "", {
     area: true,
-    placeholder: "Who is in it, where it happens, what happens, and what is said. For example: a 20 second teaser for a seaside cafe opening at dawn.",
+    placeholder: continuation ? "例如，陌生客人推门进来，店主停下手里的动作。"
+      : managed ? "描述人物、场景和要发生的事。例如，海边咖啡馆在黎明开门，店主遇到第一位客人。"
+        : "Who is in it, where it happens, what happens, and what is said. For example: a 20 second teaser for a seaside cafe opening at dawn.",
   });
   brief.input.classList.add("big");
-  const count = plainField("Shots", 4, { type: "number" });
-  const each = plainField("Seconds each", 5, { type: "number" });
-  for (const [input, [low, high]] of [[count.input, writer.LIMITS.shots], [each.input, writer.LIMITS.seconds]]) {
-    input.min = low;
-    input.max = high;
+  const fields = [brief.wrap];
+  if (last) {
+    const from = document.createElement("p");
+    from.className = "hint";
+    from.textContent = "从时间线末尾的「" + last.name + "」接着写。确认后将新分镜加入时间线末尾。";
+    fields.unshift(from);
   }
-  const numbers = document.createElement("div");
-  numbers.className = "writer-numbers";
-  numbers.append(count.wrap, each.wrap);
   openWriter({
-    title: "Write shots",
-    fields: [brief.wrap, numbers],
-    go: "Write shots",
-    use: (made) => (made ? "Add " + made.length + (made.length === 1 ? " clip" : " clips") : "Add clips"),
-    run: async (pictures) => {
-      if (!brief.input.value.trim()) throw new Error("Describe the video first.");
-      return writer.writeShots({ project: state.project, brief: brief.input.value, count: count.input.value, seconds: each.input.value, pictures });
+    title,
+    fields,
+    go: title,
+    reference: defaultExample?.picture,
+    use: (made) => managed ? (made ? "加入 " + made.length + " 个镜头" : "加入时间线")
+      : (made ? "Add " + made.length + (made.length === 1 ? " clip" : " clips") : "Add clips"),
+    run: async (pictures, onStatus) => {
+      const requested = brief.input.value.trim();
+      if (!continuation && !requested) throw new Error(managed ? "请先填写故事梗概。" : "Describe the video first.");
+      const context = predecessor.map(shot => ({ name: shot.name, action: String(shot.action || "").slice(0, 650),
+        camera: String(shot.camera || "").slice(0, 120), dialogue: String(shot.dialogue || "").slice(0, 160) }));
+      const prompt = continuation ? "Write only what happens next, directly after the last existing shot. Preserve the setting, cast and established events. "
+        + "The existing shots in timeline order are context only:\n" + JSON.stringify(context) + "\n" + requested : requested;
+      return writer.writeShots({ project: state.project, brief: prompt, pictures, onStatus });
     },
     show: (made) => made.map((shot) => shotCard(shot, shot.name)),
     apply: (made) => {
@@ -12649,21 +13060,23 @@ function openWriteShots() {
       state.tab = "shot";
       save();
       renderAll();
-      toast("Added " + made.length + (made.length === 1 ? " clip" : " clips") + " at the end of the cut. Render all drafts to see them.");
+      toast(managed ? "已添加 " + made.length + " 个镜头。选择镜头后点击「生成片段」。"
+        : "Added " + made.length + (made.length === 1 ? " clip" : " clips") + " at the end of the cut. Render all drafts to see them.");
     },
   });
 }
 
 // It sits in the label of What happens, as a small button with its name beside the icon.
 function rewriteButton(clip) {
+  const managed = managedWorkflowMode();
   const button = document.createElement("button");
   button.type = "button";
   button.className = "label-tool";
   button.dataset.key = "Rewrite";
   const words = document.createElement("span");
-  words.textContent = String(clip.action || "").trim() ? "Rewrite" : "Write";
+  words.textContent = String(clip.action || "").trim() ? (managed ? "改写镜头" : "Rewrite") : (managed ? "编写镜头" : "Write");
   button.append(icon("sparkle"), words);
-  button.title = "A language model writes this shot's text, for you to read before it replaces anything";
+  button.title = managed ? "先预览写作结果，再应用到当前镜头" : "A language model writes this shot's text, for you to read before it replaces anything";
   button.addEventListener("click", (event) => {
     event.preventDefault();
     openRewrite(clip);
@@ -12679,7 +13092,15 @@ function writingSection() {
   shots.dataset.key = "Write shots";
   shots.textContent = "Write shots";
   shots.title = "Describe the video, and a language model writes its shots as new clips";
-  shots.addEventListener("click", openWriteShots);
+  shots.addEventListener("click", () => openWriteShots());
+  if (managedWorkflowMode()) {
+    shots.textContent = "写分镜";
+    shots.title = "根据故事梗概编写分镜";
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = set ? "内置写作模型 · " + given.model : "内置写作模型暂未就绪。";
+    return section("分镜写作", [shots, hint], "pen");
+  }
   const setup = document.createElement("button");
   setup.className = "quiet wide";
   setup.dataset.key = "Writing setup";
@@ -12855,13 +13276,14 @@ function removeSelected() {
 const act = (label, run, { key = "", off = "", danger = false } = {}) => ({ label, run, key, off, danger });
 
 function itemActions(item) {
+  const managed = managedWorkflowMode();
   const clip = clipOf(item.clip);
   const rendered = Boolean(activeTake(clip));
   const busy = Boolean(jobFor(clip.id));
   const next = followingItem(item);
   const holdable = rendered && itemLength(item) >= HOLD;
   const inside = state.playhead > item.start && state.playhead < itemEnd(item);
-  const generate = [
+  const generate = managed ? [] : [
     act("Extend forward", () => addLinked("extend_after"), { off: holdable ? "" : "Needs a rendered clip with " + HOLD + " frames" }),
     act("Extend back", () => addLinked("extend_before"), { off: holdable ? "" : "Needs a rendered clip with " + HOLD + " frames" }),
     act("Bridge to next", () => addLinked("bridge"), { off: bridgeable(item, next) ? "" : "Needs a rendered clip after it" }),
@@ -12869,24 +13291,29 @@ function itemActions(item) {
     act("Merge with next", mergeWithNext, { off: next && activeTake(clipOf(next.clip)) && next.start === itemEnd(item) ? "" : "Needs a rendered clip right after it" }),
   ];
   const shown = activeTake(clip);
-  const finishSpan = finishRange(clip, shown, item);
+  const finishSpan = managed ? null : finishRange(clip, shown, item);
   const finishLabel = finishSpan?.partial ? "Finish this part" : "Finish this draft";
   const finishRow = act(finishLabel, () => finishDraft(clip, item), { off: busy ? clip.name + " is rendering" : finishOff(clip, item) });
-  const footageFinish = clip.kind === "footage" && shown && (shown.quality === "draft" || shown.final_ranges?.length)
+  const footageFinish = !managed && clip.kind === "footage" && shown && (shown.quality === "draft" || shown.final_ranges?.length)
     ? [finishRow] : [];
   const render = clip.kind === "footage" ? [] : [
-    act("Render draft", () => renderClip(clip, "draft"), { off: busy ? clip.name + " is rendering" : "" }),
-    act("Render final", () => renderClip(clip, "final"), { off: busy ? clip.name + " is rendering" : "" }),
-    finishRow,
+    ...(managed && managedRenderBlock(clip) ? [] : [
+      act(managed ? "生成片段" : "Render draft", () => renderClip(clip, "draft"), { off: busy ? (managed ? "当前镜头正在生成" : clip.name + " is rendering") : "" }),
+      act(managed ? "生成成片" : "Render final", () => renderClip(clip, "final"), { off: busy ? clip.name + " is rendering" : "" }),
+    ]),
+    ...(managed ? [] : [finishRow]),
     "-",
-    act(String(clip.action || "").trim() ? "Rewrite with a language model" : "Write with a language model", () => openRewrite(clip)),
+    act(String(clip.action || "").trim() ? (managed ? "改写镜头" : "Rewrite with a language model")
+      : (managed ? "编写镜头" : "Write with a language model"), () => openRewrite(clip)),
     "-",
   ];
   return [
-    act("Edit with prompt", () => openPromptEdit(clip, item), { off: !rendered ? "Render a take first" : busy ? "The clip is rendering" : "" }),
-    act("Motion transfer", () => openMotionTransfer(clip, item), { off: motionUnavailable(clip) }),
-    ...footageFinish,
-    ...generate, "-", ...render,
+    ...(managed ? [] : [
+      act("Edit with prompt", () => openPromptEdit(clip, item), { off: !rendered ? "Render a take first" : busy ? "The clip is rendering" : "" }),
+      act("Motion transfer", () => openMotionTransfer(clip, item), { off: motionUnavailable(clip) }),
+      ...footageFinish, ...generate, "-",
+    ]),
+    ...render,
     act("Crop and reframe", () => openPlacementCrop(item), { off: rendered ? "" : "Render a take first" }),
     act("Split at the playhead", splitAtPlayhead, { key: "S", off: inside ? "" : "Move the playhead over this clip" }),
     act("Manage takes", () => openTakeManager(clip), { off: !rendered ? "Render a take first" : clip.kind === "footage" && clip.takes.length === 1 ? "Keep the source take of imported footage" : "" }),
@@ -12897,25 +13324,31 @@ function itemActions(item) {
 }
 
 function clipActions(clip) {
+  const managed = managedWorkflowMode();
   const busy = Boolean(jobFor(clip.id));
   const shown = activeTake(clip);
   const finishRow = act("Finish this draft", () => finishDraft(clip, null), { off: busy ? clip.name + " is rendering" : finishOff(clip, null) });
-  const footageFinish = clip.kind === "footage" && shown && (shown.quality === "draft" || shown.final_ranges?.length)
+  const footageFinish = !managed && clip.kind === "footage" && shown && (shown.quality === "draft" || shown.final_ranges?.length)
     ? [finishRow] : [];
   const render = clip.kind === "footage" ? [] : [
-    act("Render draft", () => renderClip(clip, "draft"), { off: busy ? clip.name + " is rendering" : "" }),
-    act("Render final", () => renderClip(clip, "final"), { off: busy ? clip.name + " is rendering" : "" }),
-    finishRow,
+    ...(managed && managedRenderBlock(clip) ? [] : [
+      act(managed ? "生成片段" : "Render draft", () => renderClip(clip, "draft"), { off: busy ? (managed ? "当前镜头正在生成" : clip.name + " is rendering") : "" }),
+      act(managed ? "生成成片" : "Render final", () => renderClip(clip, "final"), { off: busy ? clip.name + " is rendering" : "" }),
+    ]),
+    ...(managed ? [] : [finishRow]),
     "-",
-    act(String(clip.action || "").trim() ? "Rewrite with a language model" : "Write with a language model", () => openRewrite(clip)),
+    act(String(clip.action || "").trim() ? (managed ? "改写镜头" : "Rewrite with a language model")
+      : (managed ? "编写镜头" : "Write with a language model"), () => openRewrite(clip)),
     "-",
   ];
   return [
     act("Open in viewer", () => { setSource(clip.id); showFrame(); showWorkspacePanel("viewer"); }),
     act("Open in inspector", () => { showTab("shot"); showWorkspacePanel("inspector"); }),
-    act("Edit with prompt", () => openPromptEdit(clip), { off: !activeTake(clip) ? "Render a take first" : busy ? "The clip is rendering" : "" }),
-    act("Motion transfer", () => openMotionTransfer(clip), { off: motionUnavailable(clip) }),
-    ...footageFinish,
+    ...(managed ? [] : [
+      act("Edit with prompt", () => openPromptEdit(clip), { off: !activeTake(clip) ? "Render a take first" : busy ? "The clip is rendering" : "" }),
+      act("Motion transfer", () => openMotionTransfer(clip), { off: motionUnavailable(clip) }),
+      ...footageFinish,
+    ]),
     ...render,
     act("Add to the end of the cut", () => {
       checkpoint();
@@ -12939,7 +13372,7 @@ function viewerActions() {
     rows.push(act("Use as the " + label.toLowerCase() + (clip ? " of " + clip.name : ""), () => grabFrame(clip, side),
       { off: off || (frameUsable(clip, side) ? "" : clip.name + " carries on from another clip there") }));
   }
-  if (clip && clip.kind !== "footage") {
+  if (!managedWorkflowMode() && clip && clip.kind !== "footage") {
     const frame = guideFrameAtPlayhead(clip);
     const { first, last } = midGuideLimits(clip);
     rows.push(act("Use as a mid-frame guide", () => {
@@ -13145,6 +13578,7 @@ function buttonAction(button, override) {
 const byId = (id, label) => buttonAction($(id), label);
 
 function timelineSurfaceActions(target, x) {
+  const managed = managedWorkflowMode();
   const head = target.closest(".tl-head");
   const lanes = [$("ruler"), $("laneStyle"), $("laneX"), $("laneV"), $("laneA"), ...$("tlContent").querySelectorAll(".lane.extra")];
   const lane = head ? lanes[[...head.parentElement.children].indexOf(head)] : target.closest(".lane, .ruler");
@@ -13153,10 +13587,13 @@ function timelineSurfaceActions(target, x) {
   const move = () => { setSource(null); seek(frame); };
   const at = (label, run) => act(label, () => { move(); run(); });
   const timeline = [act("Move playhead here", move), at("Mark In here", markIn), at("Mark Out here", markOut), byId("fit", "Fit timeline")];
-  if (!lane) return { title: "Timeline", rows: [byId("generate", "Generate from selection"), byId("addSound", "Add sound"), byId("addEffect", "Add VFX"), ...timeline] };
+  if (!lane) return { title: "Timeline", rows: [
+    ...(managed ? [] : [byId("generate", "Generate from selection")]),
+    byId("addSound", "Add sound"), byId("addEffect", "Add VFX"), ...timeline] };
   if (lane === $("ruler")) return { title: "Timeline ruler", rows: timeline };
   if (lane === $("laneX")) return { title: "VFX lane", rows: [at("Add VFX here", addEffect), ...timeline] };
-  if (lane === $("laneStyle")) return { title: "Look lane", rows: [at("Add style marker here", addStyleMarker), ...timeline] };
+  if (lane === $("laneStyle")) return { title: "Look lane", rows: [
+    ...(managed ? [] : [at("Add style marker here", addStyleMarker)]), ...timeline] };
   if (lane.classList.contains("a")) {
     const track = lane === $("laneA") ? 0 : Number(lane.dataset.lane) + 1;
     const controls = document.querySelector('.sound-head[data-track="' + track + '"]');
@@ -13498,11 +13935,11 @@ function applyMix(item, frame) {
 // itself, and a video held there shows the frame before.
 const STILL = 0.5 / FPS;
 
-function drawPlacement(ctx, video, crop) {
+function drawPlacement(ctx, source, crop) {
   const { width, height } = ctx.canvas;
-  const sw = video.videoWidth, sh = video.videoHeight;
+  const sw = source.videoWidth || source.width, sh = source.videoHeight || source.height;
   const box = cropWindow([sw, sh], [width, height], crop);
-  ctx.drawImage(video, box.x * sw, box.y * sh, box.w * sw, box.h * sh, 0, 0, width, height);
+  ctx.drawImage(source, box.x * sw, box.y * sh, box.w * sw, box.h * sh, 0, 0, width, height);
 }
 
 function framePlacement(video, item) {
@@ -13634,7 +14071,8 @@ function showSource(clip) {
     slate.textContent = "";
   } else {
     front.classList.remove("show");
-    slate.textContent = job ? "" : "This clip has not been rendered yet. Press Render draft.";
+    slate.textContent = job ? "" : managedWorkflowMode() ? "此镜头还没有视频。点击右侧「生成片段」。"
+      : "This clip has not been rendered yet. Press Render draft.";
   }
   showLive(compared ? null : job);
   updateClock();
@@ -13703,7 +14141,8 @@ function showPicture() {
   } else {
     front.classList.remove("show");
     back.classList.remove("show");
-    if (item) slate.textContent = jobFor(item.clip) ? "" : "This clip has not been rendered yet. Select it and press Render draft.";
+    if (item) slate.textContent = jobFor(item.clip) ? "" : managedWorkflowMode() ? "此镜头还没有视频。选中镜头后点击「生成片段」。"
+      : "This clip has not been rendered yet. Select it and press Render draft.";
     else slate.textContent = state.project.clips.length ? "" : "新建片段并填写镜头描述，即可在这里预览草稿。";
   }
   showLive(job);
@@ -14013,7 +14452,11 @@ async function renderClip(clip, quality, detail, upscaler, edit, seed, part) {
   const shown = activeTake(clip);
   if (!edit && quality !== "upscale" && !(quality === "finish" && (shown?.sprite || shown?.edit)) && !clip.motion && !clip.action.trim()) {
     selectClip(clip.id);
-    toast("Describe what happens in " + clip.name + " before rendering it.", true);
+    if (managedWorkflowMode()) {
+      showTab("shot");
+      revealInspectorControl('textarea[data-key="What happens"]')?.focus();
+      toast("请先填写当前镜头的画面动作。", true);
+    } else toast("Describe what happens in " + clip.name + " before rendering it.", true);
     return;
   }
   try {
@@ -14033,6 +14476,7 @@ async function renderClip(clip, quality, detail, upscaler, edit, seed, part) {
     renderAll();
     if (result.job?.finish_fallback) toast(result.job.finish_fallback);
     else if (result.job?.part) toast("Finishing " + timecode(result.job.part.in) + " – " + timecode(result.job.part.out - 1) + " from draft latents.");
+    else if (managedWorkflowMode()) toast("已将「" + clip.name + "」加入生成队列。");
     return true;
   } catch (error) {
     if (edit) throw error;
@@ -14240,7 +14684,7 @@ async function openProject(folder) {
 }
 
 async function refreshProjects(selected) {
-  const { projects, titles, cards, profiles, finals, loras, patches, realism, checkpoints, samplers, schedulers, presets, refmods, encoders, sizes, upscalers, catalog, motion } = await api("/projects");
+  const { projects, titles, cards, profiles, finals, loras, patches, realism, checkpoints, samplers, schedulers, presets, refmods, encoders, sizes, upscalers, catalog, motion, managed_writer: managedWriter } = await api("/projects");
   state.motion = motion || null;
   state.encoders = encoders || { text_encoders: [], vaes: [], auto: {}, missing: [] };
   state.presets = presets || [];
@@ -14249,11 +14693,22 @@ async function refreshProjects(selected) {
     files: refmods?.files || [],
     previews: refmods?.previews || {},
   };
-  syncRefmodMenu();
   state.checkpoints = checkpoints || [];
   state.samplers = samplers || [];
   state.schedulers = schedulers || [];
   state.profiles = profiles || [];
+  const managed = managedWorkflowMode();
+  state.managedWriter = managed ? managedWriter || null : null;
+  writer.configureManagedWriter?.(state.managedWriter);
+  $("writeStoryboard").hidden = !managed;
+  $("continueStoryboard").hidden = !managed;
+  syncRefmodMenu();
+  if (managed && spritesRoom.isOpen()) $("videoMode").click();
+  $("spritesMode").disabled = managed;
+  $("spritesMode").closest(".workspace-switch").hidden = managed;
+  document.querySelector(".test-room-link").hidden = managed;
+  $("generate").hidden = managed;
+  $("addStyleMarker").hidden = managed;
   state.finals = finals || [];
   state.loras = loras || [];
   state.patches = patches || [];
@@ -14439,12 +14894,12 @@ async function start() {
   let remembered = null;
   try { remembered = localStorage.getItem("h3take.project"); } catch (_) {}
   const entry = new URLSearchParams(location.search);
-  remembered = entry.get("project") || remembered;
-  const projects = await refreshProjects(remembered);
+  const requested = entry.get("project");
+  const projects = await refreshProjects(requested || remembered);
   if (!projects.length) await createProject("第一个场景");
-  else await openProject(projects.includes(remembered) ? remembered : projects[0]);
-  $("spritesMode").disabled = false;
-  if (entry.get("workspace") === "sprites") spritesRoom.openClip(null);
+  else await openProject([requested, remembered, state.managedWriter?.default_example?.project]
+    .find((folder) => projects.includes(folder)) || projects[0]);
+  if (!managedWorkflowMode() && entry.get("workspace") === "sprites") spritesRoom.openClip(null);
   try {
     state.looks = (await api("/looks")).looks;
     renderInspector();
@@ -14457,7 +14912,8 @@ async function start() {
 // model needs, how large they are and under which license, and downloads them into ComfyUI's models folders with
 // one button. The server decides what and where from its own list: the editor sends nothing but go or stop.
 const setup = { report: null, timer: 0, was: null };
-const canRender = () => state.profiles.some((p) => p.available) && !(state.encoders?.missing || []).length;
+const canRender = () => managedWorkflowMode() ? Boolean(managedProfile()?.available)
+  : state.profiles.some((p) => p.available) && !(state.encoders?.missing || []).length;
 const setupJob = () => setup.report?.job || null;
 const setupRunning = () => setupJob()?.state === "running";
 const FILE_STATES = { waiting: "Waiting", checking: "Checking what is already here", downloading: "Downloading", retrying: "The connection broke. Trying again",
@@ -14474,6 +14930,7 @@ async function loadSetup() {
 }
 
 async function firstRun() {
+  if (managedWorkflowMode()) return;
   const report = await loadSetup();
   if (!report) return;
   if (setupRunning()) watchSetup();
@@ -15027,6 +15484,8 @@ $("projectDelete").addEventListener("click", async () => {
 });
 
 $("newClip").addEventListener("click", addClip);
+$("writeStoryboard").addEventListener("click", () => openWriteShots());
+$("continueStoryboard").addEventListener("click", () => openWriteShots(true));
 $("addEffect").addEventListener("click", addEffect);
 $("addStyleMarker").addEventListener("click", () => addStyleMarker());
 $("addCast").addEventListener("click", addCastMember);
@@ -15118,8 +15577,10 @@ async function renderTimelineClips(quality) {
   const waiting = sorted().map((i) => clipOf(i.clip)).filter((c, i, all) => c && c.kind !== "footage" && all.indexOf(c) === i
     && (quality === "draft" ? !c.takes.length : activeTake(c)?.quality !== "final"));
   if (!waiting.length) return toast(quality === "draft" ? "时间线上的镜头都已渲染。" : "时间线上已生成的镜头都在显示成片。");
-  const ready = waiting.filter((c) => (c.action.trim() || c.motion) && !jobFor(c.id));
-  const blank = waiting.filter((c) => !c.action.trim() && !c.motion);
+  const eligible = managedWorkflowMode() ? waiting.filter((clip) => !managedRenderBlock(clip)) : waiting;
+  if (!eligible.length) return toast("待生成镜头暂不可用，请检查工作流和镜头设置。", true);
+  const ready = eligible.filter((c) => (c.action.trim() || c.motion) && !jobFor(c.id));
+  const blank = eligible.filter((c) => !c.action.trim() && !c.motion);
   batchRendering = true;
   try {
     if (ready.length) {
@@ -16480,6 +16941,7 @@ const queueUi = installQueue({
   state,
   clipOf,
   toast,
+  pendingOnly: managedWorkflowMode,
   fetchQueue: () => api("/queue"),
   cancelQueue: (body) => postJson("/queue/cancel", { ...body, client_id: clientId }),
   clearQueueHistory: () => postJson("/queue/clear-history", {}),

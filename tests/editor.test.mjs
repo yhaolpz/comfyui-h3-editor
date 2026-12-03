@@ -27,6 +27,46 @@ import * as writer from "../editor/writer.js";
 
 const source = readFileSync(new URL("../editor/editor.js", import.meta.url), "utf8");
 
+test("storyboard planning honors the brief and keeps the model's count and individual durations", async (t) => {
+  const fetch = globalThis.fetch;
+  const location = globalThis.location;
+  const setTimeout = globalThis.setTimeout;
+  t.after(() => Object.assign(globalThis, {fetch, location, setTimeout}));
+  globalThis.location = new URL("https://comfy.test/h3take/editor");
+  globalThis.setTimeout = (handler) => queueMicrotask(handler);
+  const requests = [];
+  let result = [
+    {name: "Arrival", action: "Someone opens the gate.", seconds: 2.25},
+    {name: "Crossing", action: "They walk the length of the corridor.", seconds: 6.125},
+    {name: "Pause", action: "They wait by the door.", seconds: 3.625},
+  ];
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === "POST") {
+      requests.push(JSON.parse(options.body));
+      return {ok: true, json: async () => ({id: "job"})};
+    }
+    return {ok: true, json: async () => ({state: "done", text: JSON.stringify(result)})};
+  };
+  const model = {type: "ahab-managed", model_id: "small"};
+  const project = {format: "16:9", language: "Chinese"};
+  const brief = "全片 12 秒。一个客人穿过长廊去拜访老友。";
+  const shots = await writer.writeShots({project, brief}, model);
+  assert.equal(requests[0].rules, "storyboard");
+  assert.equal(requests[0].model, "small");
+  assert.ok(requests[0].user.includes(brief));
+  assert.match(requests[0].user, /including the total when specified/);
+  assert.doesNotMatch(requests[0].user, /Write a video of \d+|each about \d+ seconds/);
+  assert.deepEqual(shots.map((shot) => shot.name), result.map((shot) => shot.name));
+  assert.deepEqual(shots.map((shot) => shot.seconds), [2.25, 6.125, 3.625]);
+
+  result = {action: "Keep the same shot."};
+  await assert.rejects(() => writer.writeShots({project, brief}, model), /缺少有效时长/);
+  const rewrite = await writer.rewrite({project, clip: {seconds: 7.25, action: "Hold on a cup."}}, model);
+  assert.equal(requests[2].rules, "shots");
+  assert.match(requests[2].user, /The shot runs 7\.25 seconds/);
+  assert.equal(rewrite.action, result.action);
+});
+
 test("sprite slots preserve the saved character, camera and direction when a clip changes", () => {
   const old = { direction: "NW", camera: "rpg" };
   const take = { id: "original", sprite: { poses: 7 }, saved: { sprite: old, cast: ["herald"] } };
@@ -148,10 +188,119 @@ function functions(context, names) {
     vm.runInContext(source.slice(start, end), context);
   }
 }
+
+test("managed projects and old Pi shots render with two-pass H3 and retain take provenance", () => {
+  const h3 = { id: "ahab_h3", title: "二采 MiniMax H3", managed_workflow: true, available: true,
+    capabilities: { references: ["image", "audio"], continuation_mode: "first_frame" } };
+  const oldPi = { id: "ahab_pi", title: "极速 pi-H3 1.5", managed_workflow: true, available: true };
+  const legacy = { id: "h3", title: "原有模型", available: true };
+  const state = { project: { profile: "ahab_pi" }, profiles: [oldPi, h3] };
+  const context = vm.createContext({ state });
+  const load = (from, to) => vm.runInContext(source.slice(source.indexOf(from), source.indexOf(to)), context);
+  load("const fileName =", "// The presets this project");
+  load("const profileOf", "function managedRenderBlock");
+  assert.equal(vm.runInContext("projectProfile()", context), h3);
+  assert.equal(vm.runInContext("effectiveProfile({profile: 'pi_h3'})", context), h3);
+  assert.equal(vm.runInContext("allowsReference({profile: 'ahab_pi'}, 'image')", context), true);
+  assert.equal(vm.runInContext("allowsReference({profile: 'ahab_pi'}, 'audio')", context), true);
+  assert.equal(vm.runInContext("allowsTailContinuation({profile: 'ahab_pi'})", context), true);
+  state.profiles = [h3];
+  assert.equal(vm.runInContext("recordedProfileTitle({profile: 'ahab_pi'})", context), oldPi.title);
+  assert.equal(vm.runInContext("recordedProfileTitle({profile: 'ahab_pi', profile_title: '历史版本标题'})", context), "历史版本标题");
+  assert.equal(state.project.profile, "ahab_pi");
+  state.project.profile = "h3";
+  state.profiles = [legacy, { ...oldPi, managed_workflow: false }];
+  assert.equal(vm.runInContext("projectProfile()", context), legacy);
+  assert.equal(vm.runInContext("effectiveProfile({profile: 'ahab_pi'}).id", context), oldPi.id);
+});
+
 function element() {
   return { style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
     setAttribute(name, value) { this[name] = value; }, after() {}, remove() {}, clientWidth: 800, scrollLeft: 0 };
 }
+
+test("only the saved example project preloads editable Writer text and the cup picture", async () => {
+  const project = {name: "默认示例"};
+  const picture = {file: "cup.jpg", url: "./editor-files/sample-reference.jpg", name: "杯子 · 示例参考图"};
+  const state = {project, folder: "example", managedWriter: {default_example: {project: "example", picture}}};
+  const clip = {name: "杯子", action: "A shop owner sets down a cup."};
+  let job;
+  let brief;
+  let sent;
+  const c = vm.createContext({state, URL, location: {href: "https://editor.test/proxy/18205/h3take/editor", origin: "https://editor.test"},
+    managedWorkflowMode: () => true, assetUrl: () => "https://editor.test/view?filename=cup.jpg",
+    plainField: (_, value) => ({wrap: {}, input: brief = {value, classList: {add() {}}}}),
+    document: {createElement: () => ({})}, sorted: () => [{clip: "first"}], itemEnd: () => 10, clipOf: () => clip,
+    writer: {writeShots: (payload) => {sent = payload;}}, openWriter: (config) => {job = config;},
+  });
+  functions(c, ["openWriteShots", "writerPicture", "writerExamplePicture"]);
+  c.openWriteShots();
+  assert.match(brief.value, /茶馆.*陶瓷杯/);
+  assert.equal(job.reference, picture);
+  const attached = c.writerExamplePicture(job.reference);
+  assert.equal(attached.source, "https://editor.test/proxy/18205/h3take/editor-files/sample-reference.jpg");
+  assert.equal(attached.name, "杯子 · 示例参考图");
+  assert.equal(c.writerExamplePicture({...picture, url: "https://elsewhere.test/cup.jpg"}).source,
+    "https://editor.test/view?filename=cup.jpg");
+
+  c.openWriteShots(true);
+  assert.equal(brief.value, "陌生客人推门进来，店主停下手里的动作。");
+  assert.equal(job.reference, picture);
+  brief.value = "店主举起杯子。";
+  await job.run([attached]);
+  assert.ok(sent.brief.endsWith("店主举起杯子。"));
+  assert.equal(sent.pictures[0], attached);
+
+  state.folder = "another-project";
+  c.openWriteShots();
+  assert.equal(brief.value, "");
+  assert.equal(job.reference, undefined);
+});
+
+test("shared editor picker accepts the matching frame response and passes through audio bytes", async () => {
+  class Node extends EventTarget {
+    constructor(tag) {
+      super();
+      this.tag = tag;
+      this.style = {};
+      this.children = [];
+      if (tag === "iframe") this.contentWindow = {};
+    }
+    append(...children) { this.children.push(...children); }
+    setAttribute() {}
+    showModal() { this.open = true; }
+    close() { this.open = false; this.dispatchEvent(new Event("close")); }
+    remove() { this.removed = true; }
+  }
+  const window = new EventTarget();
+  const body = new Node("body");
+  const c = vm.createContext({window, AbortController, Blob, File, URL, crypto: {randomUUID: () => "ticket"},
+    document: {body, createElement: (tag) => new Node(tag)},
+  });
+  for (const name of ["AUDIO_EXT", "PICTURE_EXT"]) vm.runInContext(source.match(new RegExp(`^const ${name}.*$`, "m"))[0], c);
+  functions(c, ["pickedWorkbenchFile", "pickWorkbenchMedia"]);
+  const picker = c.pickWorkbenchMedia(new URL("https://comfy.test/"), "audio");
+  const dialog = body.children[0];
+  const frame = dialog.children[1];
+  assert.equal(new URL(frame.src).searchParams.get("ahab-editor-picker"), "ticket");
+  assert.equal(new URL(frame.src).searchParams.get("ahab-picker-kind"), "audio");
+  const reply = (origin, source, blob, extra = {}) => window.dispatchEvent(Object.assign(new Event("message"), {
+    origin, source, data: {type: "h3-editor-media-picked", requestId: "ticket", kind: "audio", name: "theme.wav", blob, ...extra},
+  }));
+  const wrong = new Blob(["discard"], {type: "audio/wav"});
+  reply("https://other.test", frame.contentWindow, wrong);
+  reply("https://comfy.test", {}, wrong);
+  reply("https://comfy.test", frame.contentWindow, wrong, {requestId: "other"});
+  reply("https://comfy.test", frame.contentWindow, wrong, {kind: "image"});
+  const bytes = new Blob([new Uint8Array([1, 2, 3])], {type: "application/octet-stream"});
+  reply("https://comfy.test", frame.contentWindow, bytes);
+  const file = await picker;
+  assert.equal(file.name, "theme.wav");
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), new Uint8Array([1, 2, 3]));
+  assert.equal(dialog.removed, true);
+  assert.equal(c.pickedWorkbenchFile(new Blob(["fake"], {type: "text/html"}), "theme.wav", "audio"), null);
+  assert.equal(c.pickedWorkbenchFile(new Blob(["fake"], {type: "audio/wav"}), "theme.png", "image"), null);
+});
 
 test("placing an older take keeps its render, prompt and style markers independent", () => {
   const markers = [{ frame: 0, style: "Graphite" }, { frame: 87, style: "Paper" }, { frame: 174, style: "Clay" }];
@@ -377,6 +526,7 @@ function batch() {
     { id: "c", action: "", takes: [] }, { id: "d", kind: "footage", action: "Footage", takes: [] }];
   const calls = [];
   const c = vm.createContext({ state: { folder: "first", project: { clips }, jobs: new Map() }, clientId: "test", batchRendering: false, batchCancelling: false,
+    managedWorkflowMode: () => false,
     sorted: () => [{ clip: "a" }, { clip: "a" }, { clip: "b" }, { clip: "c" }, { clip: "d" }],
     clipOf: (id) => clips.find((clip) => clip.id === id), activeTake: (clip) => clip.takes.at(-1),
     jobFor: (id) => [...c.state.jobs.values()].find((job) => job.clip === id),
@@ -662,6 +812,7 @@ test("motion clips with empty action pass both single renderClip and batch rende
   const c = vm.createContext({
     state: { folder: "proj", project: { clips }, jobs: new Map() }, clientId: "test",
     batchRendering: false, batchCancelling: false,
+    managedWorkflowMode: () => false,
     sorted: () => [{ clip: "m1" }, { clip: "blank" }],
     clipOf: (id) => clips.find((clip) => clip.id === id),
     activeTake: (clip) => clip.takes.at(-1) || null,

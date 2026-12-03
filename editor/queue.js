@@ -166,6 +166,10 @@ export function installQueue(editor) {
   let busyCancel = false;
 
   const isOpen = () => Boolean(panel && panel.matches(":popover-open"));
+  const pendingOnly = () => snapshot.pending_only === true || editor.pendingOnly?.() === true;
+  const canCancel = (item) => pendingOnly()
+    ? item.state === "queued" && item.kind !== "comfyui" && item.can_cancel === true
+    : item.can_cancel !== false;
 
   async function refreshFromServer() {
     if (fetching) return;
@@ -177,6 +181,7 @@ export function installQueue(editor) {
           running: Array.isArray(data.running) ? data.running : [],
           pending: Array.isArray(data.pending) ? data.pending : [],
           history: Array.isArray(data.history) ? data.history : [],
+          pending_only: data.pending_only === true,
         };
       }
       render();
@@ -207,8 +212,9 @@ export function installQueue(editor) {
     try {
       const res = await editor.cancelQueue(payload);
       if (res?.queue) snapshot = res.queue;
-      await editor.afterQueueCancel(res?.cancelled || []);
-      if (successToast) editor.toast(successToast);
+      const cancelled = res?.cancelled || [];
+      await editor.afterQueueCancel(cancelled);
+      if (successToast) editor.toast(pendingOnly() && !cancelled.length ? "没有可移出的排队任务。" : successToast);
     } catch (error) {
       editor.toast(error.message || "无法取消渲染。", true);
     } finally {
@@ -257,7 +263,7 @@ export function installQueue(editor) {
       actions.append(openBtn);
     }
 
-    if (!isHistory) {
+    if (!isHistory && canCancel(item)) {
       const stopBtn = document.createElement("button");
       stopBtn.type = "button";
       stopBtn.className = "quiet danger";
@@ -266,7 +272,7 @@ export function installQueue(editor) {
       stopBtn.title = item.state === "running" ? "中断当前渲染" : "移出队列";
       stopBtn.onclick = () => cancel({ id: item.id }, item.state === "running" ? "已停止渲染。" : "已移出队列。");
       actions.append(stopBtn);
-    } else {
+    } else if (isHistory) {
       const badge = document.createElement("span");
       badge.className = "queue-state-pill " + item.state;
       badge.textContent = item.state === "done" ? "完成" : item.state === "failed" ? "失败" : "已停止";
@@ -317,21 +323,29 @@ export function installQueue(editor) {
     bar.style.width = sum.busy ? Math.round(sum.activeProgress * 100) + "%" : "0%";
     bar.hidden = !sum.busy;
 
+    const restricted = pendingOnly();
     const projectJobs = [...editor.state.jobs.values()];
-    if ($("cancelRenders")) $("cancelRenders").disabled = !projectJobs.length;
-    if ($("cancelFinals")) $("cancelFinals").disabled = !projectJobs.some((job) => job.quality === "final");
+    for (const [id, quality] of [["cancelRenders", null], ["cancelFinals", "final"]]) {
+      const cancelButton = $(id);
+      if (!cancelButton) continue;
+      cancelButton.hidden = restricted;
+      cancelButton.disabled = restricted || !projectJobs.some((job) => !quality || job.quality === quality);
+    }
 
     if (!isOpen()) return;
 
     summaryEl.textContent = sum.summary;
-    clearPendingBtn.disabled = busyCancel || !merged.pending.length;
-    stopAllBtn.disabled = busyCancel || !(merged.running.length + merged.pending.length);
+    clearPendingBtn.textContent = restricted ? "移出编辑器排队任务" : "清空待执行任务";
+    clearPendingBtn.disabled = busyCancel || !merged.pending.some(canCancel);
+    stopAllBtn.hidden = restricted;
+    stopAllBtn.disabled = restricted || busyCancel || !(merged.running.length + merged.pending.length);
 
     activeList.replaceChildren();
     if (!merged.running.length && !merged.pending.length) {
       const empty = document.createElement("p");
       empty.className = "queue-empty";
-      empty.textContent = "暂无运行中的任务。由编辑器发起的草稿、成片、精灵和 4 MP 道具会显示在这里。";
+      empty.textContent = restricted ? "暂无运行或排队的任务。"
+        : "暂无运行中的任务。由编辑器发起的草稿、成片、精灵和 4 MP 道具会显示在这里。";
       activeList.append(empty);
     } else {
       for (const item of merged.running) activeList.append(renderItem(item, false));
@@ -370,8 +384,8 @@ export function installQueue(editor) {
     }
   });
 
-  clearPendingBtn.onclick = () => cancel({ scope: "pending" }, "已清空等待队列。");
-  stopAllBtn.onclick = () => cancel({ scope: "all" }, "已停止所有渲染。");
+  clearPendingBtn.onclick = () => cancel({ scope: "pending" }, pendingOnly() ? "已移出编辑器的排队任务。" : "已清空等待队列。");
+  stopAllBtn.onclick = () => { if (!pendingOnly()) return cancel({ scope: "all" }, "已停止所有渲染。"); };
   clearHistoryBtn.onclick = async () => {
     try {
       const res = await editor.clearQueueHistory();
@@ -386,5 +400,6 @@ export function installQueue(editor) {
   return {
     render,
     refresh: refreshFromServer,
+    pendingOnly,
   };
 }

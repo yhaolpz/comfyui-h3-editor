@@ -9,7 +9,19 @@
 import { serverURL } from "./paths.js";
 
 const STORE = "h3take.writer";
+const MANAGED_MODEL = "h3take.managedWriterModel";
 const LIBRARY = "./vendor/universal-llm-client.js";
+let managedWriter = null;
+
+export function configureManagedWriter(config) {
+  managedWriter = config || null;
+}
+
+export function setManagedModel(id) {
+  if (!managedWriter?.models?.some((model) => model.id === id && model.available)) return;
+  managedWriter.selection = id;
+  try { localStorage.setItem(MANAGED_MODEL, id); } catch (_) {}
+}
 
 // The text model Comfy recommends for writing prompts for MiniMax H3, and where it comes from.
 export const COMFY_MODEL = "qwen3.5_9b_w4a8_gptq.safetensors";
@@ -31,9 +43,17 @@ export const PROVIDERS = [
 
 export const FIELDS = ["action", "camera", "speaker", "dialogue", "sound", "music"];
 export const LABELS = { name: "名称", action: "画面与动作", camera: "镜头", speaker: "说话人物", dialogue: "台词", sound: "声音", music: "音乐", seconds: "秒数" };
-export const LIMITS = { shots: [1, 12], seconds: [2, 8] };
+const MAX_SHOT_SECONDS = 16;
 
 export function settings() {
+  if (managedWriter) {
+    const models = managedWriter.models || [];
+    let selected = managedWriter.selection;
+    try { selected ||= localStorage.getItem(MANAGED_MODEL); } catch (_) {}
+    const active = models.find((model) => model.id === selected && model.available) || models.find((model) => model.id === "large");
+    return {type: "ahab-managed", model: active?.label || managedWriter.model, model_id: active?.id || "large",
+      available: active?.available === true, models, key: "", url: "", freeVram: false};
+  }
   let saved = {};
   try {
     saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {};
@@ -57,6 +77,7 @@ export const provider = (type) => PROVIDERS.find((p) => p.id === type) || PROVID
 // Whether a rewrite can be asked for: a model is named, and a key is set where the protocol needs one.
 // A local 兼容 OpenAI 的接口 server needs no key, so only the two hosted protocols insist on it.
 export function ready(given = settings()) {
+  if (given.type === "ahab-managed") return given.available;
   if (!given.model.trim()) return false;
   return given.key.trim() !== "" || !["anthropic", "google"].includes(given.type);
 }
@@ -249,6 +270,37 @@ async function askOnce(given, system, user, pictures) {
   }
 }
 
+async function askManaged(given, payload, onStatus = () => {}) {
+  const base = serverURL("/h3take/api/writer");
+  const response = await fetch(base, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({...payload, model: given.model_id})});
+  const started = await response.json().catch(() => ({}));
+  if (!response.ok || !started.id) throw new Error(started.error || "未能提交千问写作任务。");
+  onStatus("queued");
+  const statusURL = base + "/" + encodeURIComponent(started.id);
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const reply = await fetch(statusURL).catch(() => null);
+    if (!reply || reply.status === 429 || reply.status >= 500) continue;
+    const result = await reply.json().catch(() => ({}));
+    if (!reply.ok || result.state === "failed") throw new Error(result.error || "千问写作任务未返回内容。");
+    if (result.state === "done") return result.text;
+    if (result.state === "queued" || result.state === "running") onStatus(result.state);
+  }
+}
+
+function askWithRules(given, system, user, pictures, rules, onStatus, options) {
+  if (given.type !== "ahab-managed") return ask(given, system, user, pictures, options);
+  seen = {pictures: pictures.length, blind: false, freed: null};
+  return askManaged(given, {kind: "write", rules, system, user, pictures: pictures.map((picture) => picture.url)}, onStatus);
+}
+
+export function convertH3({folder, clip, directions = "", onStatus}, given = settings()) {
+  if (given.type !== "ahab-managed") throw new Error("此实例未启用内置 H3 提示词转换。");
+  seen = {pictures: 0, blind: false, freed: null};
+  return askManaged(given, {kind: "convert", folder, clip: clip.id, source: clip.action, directions}, onStatus);
+}
+
 // The models an endpoint lists, for the Model field. Not every endpoint lists any.
 export async function listModels(given) {
   if (given.type === "comfyui") {
@@ -303,7 +355,7 @@ Rules:
 - Text that must appear in the picture is spelled out, such as: a sign with the word OPEN in large white capital letters. Keep it to a few short words.
 - Pictures may come with the message, each named. A cast member's picture shows how @Name looks. H3 is given that picture too, so do not describe their face, hair or build in action; do keep their clothes and the place true to it unless asked to change them. A picture the user added shows something they want: H3 does not see it, so put what matters from it into words.
 - When someone sings, the sung words go in dialogue only. Describe the singing in action, how they sing and move, without quoting the lyrics.
-- No shot lists, no numbered steps, no camera cuts, no markdown.
+- Within each shot, write continuous action without a shot list, numbered steps or cuts. Do not use Markdown.
 - Answer with JSON only, with no words before or after it.`;
 
 const clean = (value, most = 4000) => String(value ?? "").replace(/\s+\n/g, "\n").trim().slice(0, most);
@@ -333,20 +385,16 @@ function picturesNote(pictures) {
 
 const shotOf = (clip) => Object.fromEntries(FIELDS.map((key) => [key, clean(clip[key])]));
 
-function fieldsFrom(value, seconds) {
+function fieldsFrom(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("模型返回的格式有误。请重试或换一个模型。");
   const made = {};
   for (const key of FIELDS) made[key] = clean(value[key]);
-  if (!made.action) throw new Error("The model left What happens empty. Try again, or another model.");
-  if (seconds) {
-    const wanted = Number(value.seconds);
-    made.seconds = Number.isFinite(wanted) ? Math.max(LIMITS.seconds[0], Math.min(LIMITS.seconds[1], Math.round(wanted * 2) / 2)) : seconds;
-  }
+  if (!made.action) throw new Error("模型没有写出画面与动作，可以重新编写。");
   return made;
 }
 
 // One clip written again. before and after are the clips on either side of it in the cut, when there are any.
-export async function rewrite({ project, clip, before = null, after = null, directions = "", pictures = [] }, given = settings()) {
+export async function rewrite({ project, clip, before = null, after = null, directions = "", pictures = [], onStatus }, given = settings()) {
   const parts = [about(project) + picturesNote(pictures), ""];
   if (before && clean(before.action)) parts.push("The shot before this one: " + clean(before.action, 1200), "");
   if (after && clean(after.action)) parts.push("The shot after this one: " + clean(after.action, 1200), "");
@@ -358,24 +406,31 @@ export async function rewrite({ project, clip, before = null, after = null, dire
     "",
     'Answer with one JSON object with exactly these keys: "action", "camera", "speaker", "dialogue", "sound", "music". Use "" for a field that stays empty.',
   );
-  return fieldsFrom(parseJson(await ask(given, RULES, parts.join("\n"), pictures)), 0);
+  return fieldsFrom(parseJson(await askWithRules(given, RULES, parts.join("\n"), pictures, "shots", onStatus)));
 }
 
 // The shots of a video, from a description of it.
-export async function writeShots({ project, brief, count, seconds, pictures = [] }, given = settings()) {
-  const shots = Math.max(LIMITS.shots[0], Math.min(LIMITS.shots[1], Math.round(Number(count)) || 4));
-  const each = Math.max(LIMITS.seconds[0], Math.min(LIMITS.seconds[1], Number(seconds) || 5));
+export async function writeShots({ project, brief, pictures = [], onStatus }, given = settings()) {
   const parts = [
     about(project) + picturesNote(pictures), "",
-    "Write a video of " + shots + (shots === 1 ? " shot" : " shots") + ", each about " + each + " seconds, between " + LIMITS.seconds[0] + " and " + LIMITS.seconds[1] + ".",
+    "Decide how many shots the story needs and how long each should be based on the brief, actions and dialogue. Use different durations where appropriate. Honor any shot count or duration explicitly stated in the brief, including the total when specified.",
+    `Each shot must have a positive duration of at most ${MAX_SHOT_SECONDS} seconds so it can be generated. Divide longer sequences into shots as needed.`,
     "Each shot is rendered by itself and knows nothing of the others. So each one describes its people and its place in full, in the same words every time, and never says \"the same\", \"again\" or \"as before\". Change the framing from one shot to the next.",
     "", "The video: " + clean(brief, 4000), "",
-    'Answer with one JSON array of ' + shots + ' objects, each with exactly these keys: "name" (two or three words), "seconds" (a number), "action", "camera", "speaker", "dialogue", "sound", "music". Use "" for a field that stays empty.',
+    'Answer with one JSON array in playback order. Each object has exactly these keys: "name" (two or three words), "seconds" (the planned duration as a number), "action", "camera", "speaker", "dialogue", "sound", "music". Use "" for an unused text field.',
   ];
-  let rows = parseJson(await ask(given, RULES, parts.join("\n"), pictures));
+  let rows = parseJson(await askWithRules(given, RULES, parts.join("\n"), pictures, "storyboard", onStatus));
   if (rows && !Array.isArray(rows) && Array.isArray(rows.shots)) rows = rows.shots;
-  if (!Array.isArray(rows) || !rows.length) throw new Error("The model did not answer with a list of shots. Try again, or another model.");
-  return rows.slice(0, LIMITS.shots[1]).map((row, index) => ({ name: clean(row?.name, 60) || "Shot " + (index + 1), ...fieldsFrom(row, each) }));
+  if (rows && !Array.isArray(rows) && clean(rows.action)) rows = [rows];
+  if (!Array.isArray(rows) || !rows.length) throw new Error("模型没有返回镜头列表，可以重新编写。");
+  return rows.map((row, index) => {
+    const fields = fieldsFrom(row);
+    const seconds = row.seconds;
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_SHOT_SECONDS) {
+      throw new Error(`第 ${index + 1} 个镜头缺少有效时长，请重新编写。`);
+    }
+    return {name: clean(row.name, 60) || "镜头 " + (index + 1), ...fields, seconds};
+  });
 }
 
 const CAST_DESCRIPTION_RULES = `You write concise visual cast descriptions for MiniMax H3 video generation.
@@ -399,14 +454,15 @@ export function cleanCastDescription(text) {
 }
 
 // Write a cast member's visual description from their reference pictures.
-export async function describeCast({ person, project = null, pictures = [] }, given = settings()) {
+export async function describeCast({ person, project = null, pictures = [], onStatus }, given = settings()) {
   if (!pictures.length) throw new Error("Add at least one reference picture before describing.");
   const parts = [];
   if (project && clean(project.style)) parts.push("Project look (do not repeat camera/lighting style, focus on the subject): " + clean(project.style, 400));
   if (person && clean(person.name)) parts.push("Cast member label (do not include this name in the output): " + clean(person.name, 80));
   parts.push(picturesNote(pictures).trim());
   parts.push("Write the visual description of this cast member from these reference pictures.");
-  const raw = await ask(given, CAST_DESCRIPTION_RULES, parts.filter(Boolean).join("\n\n"), pictures, { requirePictures: true });
+  const raw = await askWithRules(given, CAST_DESCRIPTION_RULES, parts.filter(Boolean).join("\n\n"), pictures,
+    "cast", onStatus, { requirePictures: true });
   const text = cleanCastDescription(raw);
   if (!text) throw new Error("The model answered with an empty description. Try again, or another model.");
   return text;

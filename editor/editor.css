@@ -143,6 +143,7 @@ button:disabled { opacity: 0.42; cursor: default; }
 .checks-chip[hidden] { display: none; }
 .test-room-link { display: none; color: var(--muted); padding: 0 12px; align-items: center; }
 .sprites-open .test-room-link { display: inline-flex; }
+.workspace-switch[hidden], .test-room-link[hidden], #generate[hidden], #addStyleMarker[hidden] { display: none; }
 @media (max-width: 600px) {
   .workspace-bar { height: auto; flex-wrap: wrap; }
   .workspace-bar :is(.checks-chip, .queue-trigger, #renderMenuButton, #export) { min-height: 36px; }
@@ -474,6 +475,8 @@ body > .note-box { position: fixed; z-index: 12; inset: auto var(--note-right, 8
 .inspector:not(.show-help) .hint.help { display: none; }
 .insp-count { min-width: 18px; padding: 0 5px; background: var(--raised); border-radius: 4px; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .inspector-head { padding: 12px 16px 10px; border-bottom: 1px solid var(--line); }
+.shot-generate-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.shot-generate-actions .primary { flex: 1; min-width: max-content; }
 .name-input { width: 100%; margin: 0 0 2px -6px; padding: 3px 6px; background: transparent; border: 1px solid transparent; border-radius: 4px; font-size: 15px; font-weight: 600; }
 .name-input:hover { border-color: var(--line); }
 .name-input:focus { background: var(--room); border-color: var(--line); }
@@ -570,6 +573,8 @@ details.section > summary:has(.filled)::after { margin-left: 4px; }
 .writer-using { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; color: var(--muted); font-size: 12px; }
 .writer-using span { min-width: 0; overflow-wrap: anywhere; }
 .writer-using button { flex: none; margin-left: auto; padding: 4px 10px; font-size: 12px; }
+.writer-managed-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.writer-managed-model select { padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--room); color: var(--text); }
 .notice { margin: 12px 16px 0; padding: 10px 12px; border-radius: var(--radius); background: var(--raised); color: var(--danger); }
 .hint { margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
 
@@ -1422,7 +1427,7 @@ a.button[hidden] { display: none; }
 .menu { position: fixed; inset: auto; margin: 0; width: 320px; padding: 4px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .menu button { display: grid; gap: 1px; width: 100%; padding: 7px 10px; background: transparent; text-align: left; }
 .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--raised); }
-.menu button[hidden] { display: none; }
+.menu button[hidden], .menu.queue-panel button[hidden] { display: none; }
 .menu b { font-weight: 500; }
 .menu span { color: var(--muted); font-size: 12px; }
 .menu.queue-panel button {

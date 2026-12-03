@@ -1,6 +1,7 @@
 """CPU unit tests for editor_api motion model downloader routes, mux_motion_audio, assemble_prompt_edit, and edit.motion."""
 
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -513,6 +514,35 @@ class MediaProjectApiTest(unittest.IsolatedAsyncioTestCase):
         request.content_type = "application/json"
         return request
 
+    async def test_preview_frame_reads_the_requested_take_frame_without_persisting_an_asset(self):
+        if not shutil.which("ffmpeg") and importlib.util.find_spec("imageio_ffmpeg") is None:
+            self.skipTest("ffmpeg is needed")
+        from PIL import Image
+
+        folder = f"{store.ROOT}/QA_shot/clips"
+        path = self.path / folder / "qa.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        await self.api.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=red:size=128x72:rate=24:d=2",
+                            "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill:enable='eq(n,42)'",
+                            "-c:v", "libx264", str(path)])
+        self.clip["takes"] = [{"id": "t-frame", "file": path.name, "subfolder": folder,
+                               "frames": 48, "quality": "draft"}]
+        self.api.write_project("QA_shot", self.project)
+        files = sorted(self.path.rglob("*"))
+        request = self.request(None)
+        request.query = {"clip": self.clip["id"], "take": "t-frame", "frame": "42"}
+        response = await self.api.preview_frame(request)
+        self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
+        with Image.open(io.BytesIO(response.body)) as frame:
+            red, green, blue = frame.getpixel((64, 36))
+        self.assertGreater(green, 200)
+        self.assertLess(max(red, blue), 50)
+        request.query["frame"] = "48"
+        self.assertEqual((await self.api.preview_frame(request)).status, 400)
+        request.query.update(frame="42", take="another-project")
+        self.assertEqual((await self.api.preview_frame(request)).status, 400)
+        self.assertEqual(sorted(self.path.rglob("*")), files)
+
     async def test_render_graph_resolves_a_saved_clip_id_and_preserves_inline_preview(self):
         params = {"take": "t-test", "quality": "draft", "seed": 42}
         saved = await self.api.graph(self.request(dict(params, clip=self.clip["id"])))
@@ -537,6 +567,102 @@ class MediaProjectApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         comfy.assert_awaited_once_with("POST", "/queue", {"delete": ["qa-id"]})
         self.assertFalse(self.api.read_project("QA_shot").get("pending"))
+
+    def test_render_uses_its_declared_video_output(self):
+        old = {"filename": "legacy.mp4", "type": "output"}
+        native = {"filename": "native.mp4", "type": "output"}
+        entry = {"outputs": {"19": {"images": [old]}, "46": {"images": [native]}}}
+        self.assertEqual(self.api.saved_file(entry), old)
+        self.assertEqual(self.api.saved_file(entry, "46"), native)
+        self.assertIsNone(self.api.saved_file(entry, "30"))
+
+    def enable_shared_queue(self):
+        temp = self.path / "native-temp"
+        output = self.path / "native-output"
+        temp.mkdir()
+        output.mkdir()
+        env = mock.patch.dict(os.environ, {"AHAB_EDITOR_NATIVE_WORKFLOWS": "1", "AHAB_EDITOR_SHARED_QUEUE": "1",
+                                          "AHAB_EDITOR_MAIN_TEMP": str(temp), "AHAB_EDITOR_MAIN_OUTPUT": str(output)})
+        env.start()
+        self.addCleanup(env.stop)
+        return temp, output
+
+    async def test_shared_queue_keeps_native_uuid_and_never_interrupts_other_jobs(self):
+        temp, _ = self.enable_shared_queue()
+        clip_id = self.clip["id"]
+        prefix = f"{store.ROOT}/QA_shot/clips/{clip_id}_t1"
+        job = {"output_node": "30", "clip": clip_id, "quality": "draft", "seed": 42, "take": "t1"}
+        graph = {"30": {"class_type": "SaveVideo", "inputs": {"filename_prefix": prefix}},
+                 "20": {"class_type": "SelfLiftH3Sampler", "inputs": {}}}
+        replies = []
+
+        async def lost_response(staged, client_id, prompt_id):
+            replies.append((staged, prompt_id))
+            raise self.api.QueueUnavailable("read timeout")
+
+        with mock.patch.object(store, "plan_render", return_value=(job, graph)), \
+             mock.patch.object(self.api, "queue_prompt", side_effect=lost_response):
+            response = await self.api.render(self.request({"clip": clip_id, "seed": 42}))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(replies), 1)
+        staged, pid = replies[0]
+        self.assertEqual(staged["30"]["inputs"]["filename_prefix"], f"ahab_editor_jobs/{pid}/result")
+        job = self.api.read_project("QA_shot")["pending"][0]
+        self.assertEqual(job["id"], pid)
+        self.assertTrue(job["native_queue"]["unconfirmed"])
+        self.assertTrue((temp / "ahab_editor_jobs" / pid).is_dir())
+
+        with mock.patch.object(self.api, "raw_comfy_queue", return_value=([(0, "external")], [(1, pid)])):
+            state = self.api.build_queue_snapshot()
+            self.assertFalse(state["running"][0]["can_cancel"])
+            self.assertTrue(state["pending"][0]["can_cancel"])
+            other = await self.api.cancel_queue(self.request({"id": "external"}))
+            self.assertEqual(other.status, 409)
+
+        with mock.patch.object(self.api, "comfy_queue", side_effect=[(set(), {pid}), ({pid}, set())]), \
+             mock.patch.object(self.api, "comfy", new=mock.AsyncMock(return_value=(200, {}))) as comfy:
+            response = await self.api.cancel(self.request({"job": pid}))
+        self.assertEqual(response.status, 409)
+        comfy.assert_awaited_once_with("POST", "/queue", {"delete": [pid]})
+        self.assertTrue(self.api.read_project("QA_shot")["pending"])
+
+    async def test_shared_watcher_adopts_the_declared_video_from_main_history(self):
+        temp, output = self.enable_shared_queue()
+        pid = "02f2897b-9abe-4d45-bdae-12f58c8f21a9"
+        clip_id = self.clip["id"]
+        prefix = f"{store.ROOT}/QA_shot/clips/{clip_id}_t1"
+        stage = f"ahab_editor_jobs/{pid}"
+        (temp / stage).mkdir(parents=True)
+        (output / stage).mkdir(parents=True)
+        (output / stage / "result_00001_.mp4").write_bytes(b"native video")
+        file = {"filename": "result_00001_.mp4", "subfolder": stage, "type": "output"}
+        history = {"outputs": {"46": {"video": [file]}}}
+        job = {"id": pid, "clip": clip_id, "output_node": "46", "quality": "draft", "seed": 42, "take": "t1",
+               "native_queue": {"prefix": prefix, "submitted_at": 0}}
+        project = self.api.read_project("QA_shot")
+        store.add_pending(project, job)
+        self.api.write_project("QA_shot", project)
+        server = types.SimpleNamespace(PromptServer=types.SimpleNamespace(instance=types.SimpleNamespace(prompt_queue=None)))
+
+        with mock.patch.dict(sys.modules, {"server": server}), \
+             mock.patch.object(self.api, "comfy_queue", return_value=(set(), set())), \
+             mock.patch.object(self.api, "native_history", return_value=history) as read, \
+             mock.patch.object(self.api, "probe_file", new=mock.AsyncMock(return_value={"poster": None, "frames": 56})):
+            await self.api.watch_once()
+        read.assert_called_once_with(pid)
+        self.assertEqual((self.path / (prefix + ".mp4")).read_bytes(), b"native video")
+        self.assertFalse((temp / stage).exists())
+        self.assertEqual((output / stage / "result_00001_.mp4").read_bytes(), b"native video")
+        finished = self.api.read_project("QA_shot")
+        self.assertEqual(finished["clips"][0]["active"], "t1")
+        self.assertFalse(finished["pending"])
+
+    async def test_managed_editor_declines_legacy_model_download_before_queueing(self):
+        with mock.patch.dict(os.environ, {"AHAB_EDITOR_NATIVE_WORKFLOWS": "1"}), \
+             mock.patch.object(self.api, "available_models") as models:
+            response = await self.api.model_setup_download(self.request({}))
+        self.assertEqual(response.status, 409)
+        models.assert_not_called()
 
     async def test_import_rejects_invalid_trim_and_placement_before_conversion(self):
         source = self.path / "source.mp4"
