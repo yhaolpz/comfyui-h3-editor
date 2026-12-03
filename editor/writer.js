@@ -6,6 +6,8 @@
 // the clips' fields, and any picture the user adds. No sound. A model that takes no pictures is asked
 // again with the text alone. The settings, key included, stay in this browser's storage, never in a project.
 
+import { serverURL } from "./paths.js";
+
 const STORE = "h3take.writer";
 const LIBRARY = "./vendor/universal-llm-client.js";
 
@@ -16,19 +18,19 @@ const COMFY_SOURCE = "Comfy-Org/MiniMax-H3-Image";
 // Where a rewrite can be asked for: this ComfyUI, or one of the four wire protocols the client speaks.
 // An empty address takes the client's own default.
 export const PROVIDERS = [
-  { id: "comfyui", title: "This ComfyUI", address: "", key: false, local: true,
-    hint: "Runs a text model here, with ComfyUI's Generate Text node: nothing leaves this machine, and no key is needed. Comfy recommends "
-      + COMFY_MODEL + " (6.8 GB, from " + COMFY_SOURCE + " on Hugging Face, in models/text_encoders). A shot takes seconds once the model is loaded; it waits for a render that is running." },
-  { id: "openai", title: "OpenAI-compatible", address: "https://api.openai.com/v1", key: true, gpu: true,
-    hint: "Any endpoint that speaks OpenAI Chat Completions: OpenAI, OpenRouter, LM Studio, vLLM, a llama.cpp server." },
-  { id: "anthropic", title: "Anthropic", address: "https://api.anthropic.com", key: true, hint: "Anthropic's Messages API." },
-  { id: "google", title: "Gemini", address: "", key: true, hint: "Google's Gemini API." },
+  { id: "comfyui", title: "当前 ComfyUI", address: "", key: false, local: true,
+    hint: "使用当前 ComfyUI 的「生成文本」节点运行模型，数据留在本机，无需 API Key。官方推荐 "
+      + COMFY_MODEL + "（6.8 GB，来自 " + COMFY_SOURCE + "，放入 models/text_encoders）。模型加载后每个镜头通常只需几秒。已有渲染任务时会排队。" },
+  { id: "openai", title: "兼容 OpenAI 的接口", address: "https://api.openai.com/v1", key: true, gpu: true,
+    hint: "支持 OpenAI Chat Completions 协议，可使用 OpenAI、OpenRouter、LM Studio、vLLM 或 llama.cpp。" },
+  { id: "anthropic", title: "Anthropic", address: "https://api.anthropic.com", key: true, hint: "Anthropic Messages API。" },
+  { id: "google", title: "Gemini", address: "", key: true, hint: "Google Gemini API。" },
   { id: "ollama", title: "Ollama", address: "http://localhost:11434", key: false, gpu: true,
-    hint: "A local Ollama. It answers a web page only when OLLAMA_ORIGINS allows this address." },
+    hint: "连接本地 Ollama。请在 OLLAMA_ORIGINS 中允许当前页面的地址。" },
 ];
 
 export const FIELDS = ["action", "camera", "speaker", "dialogue", "sound", "music"];
-export const LABELS = { name: "Name", action: "What happens", camera: "Camera", speaker: "Who speaks", dialogue: "What they say", sound: "Sound", music: "Music", seconds: "Seconds" };
+export const LABELS = { name: "名称", action: "画面与动作", camera: "镜头", speaker: "说话人物", dialogue: "台词", sound: "声音", music: "音乐", seconds: "秒数" };
 export const LIMITS = { shots: [1, 12], seconds: [2, 8] };
 
 export function settings() {
@@ -53,7 +55,7 @@ export function saveSettings(next) {
 export const provider = (type) => PROVIDERS.find((p) => p.id === type) || PROVIDERS[0];
 
 // Whether a rewrite can be asked for: a model is named, and a key is set where the protocol needs one.
-// A local OpenAI-compatible server needs no key, so only the two hosted protocols insist on it.
+// A local 兼容 OpenAI 的接口 server needs no key, so only the two hosted protocols insist on it.
 export function ready(given = settings()) {
   if (!given.model.trim()) return false;
   return given.key.trim() !== "" || !["anthropic", "google"].includes(given.type);
@@ -90,8 +92,8 @@ async function uploadForComfy(picture, index) {
   form.append("image", picture.blob, "writer_" + Date.now().toString(36) + "_" + index + ".jpg");
   form.append("subfolder", "h3take_writer");
   form.append("overwrite", "true");
-  const reply = await fetch("/upload/image", { method: "POST", body: form });
-  if (!reply.ok) throw new Error("ComfyUI would not take a picture for the text model.");
+  const reply = await fetch(serverURL("/upload/image"), { method: "POST", body: form });
+  if (!reply.ok) throw new Error("无法上传参考图给 ComfyUI 文本模型。");
   const made = await reply.json();
   return (made.subfolder ? made.subfolder + "/" : "") + made.name;
 }
@@ -114,15 +116,15 @@ async function askComfy(given, system, user, pictures = []) {
   }
   let reply;
   try {
-    reply = await fetch("/prompt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: graph, front: true }) });
+    reply = await fetch(serverURL("/prompt"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: graph, front: true }) });
   } catch (_) {
-    throw new Error("ComfyUI did not answer. Is it still running?");
+    throw new Error("ComfyUI 未响应，请检查服务是否运行。");
   }
   const sent = await reply.json().catch(() => ({}));
   if (!reply.ok || !sent.prompt_id) {
     const said = JSON.stringify(sent.node_errors || sent.error || sent);
     if (/TextGenerateV2|PrimitiveStringMultiline|PreviewAny/.test(said) && /not found|does not exist|invalid prompt/i.test(said)) {
-      throw new Error("This ComfyUI has no Generate Text node. Update ComfyUI, or choose another provider.");
+      throw new Error("当前 ComfyUI 未注册「生成文本」节点。请更新 ComfyUI 或切换服务。");
     }
     if (/clip_name|value_not_in_list/i.test(said)) {
       throw new Error(given.model.trim() + " is not in ComfyUI's models/text_encoders. Comfy recommends " + COMFY_MODEL + ", from " + COMFY_SOURCE + " on Hugging Face.");
@@ -132,7 +134,7 @@ async function askComfy(given, system, user, pictures = []) {
   const until = Date.now() + 15 * 60 * 1000;
   while (Date.now() < until) {
     await new Promise((done) => setTimeout(done, 1000));
-    const history = await fetch("/history/" + sent.prompt_id).then((r) => r.json()).catch(() => ({}));
+    const history = await fetch(serverURL("/history/" + encodeURIComponent(sent.prompt_id))).then((r) => r.json()).catch(() => ({}));
     const entry = history[sent.prompt_id];
     if (!entry) continue;
     if (entry.status?.status_str === "error") {
@@ -141,11 +143,11 @@ async function askComfy(given, system, user, pictures = []) {
     }
     const text = entry.outputs?.["4"]?.text?.[0];
     if (typeof text === "string") {
-      if (!text.trim()) throw new Error("The model answered with nothing. Try again, or another model.");
+      if (!text.trim()) throw new Error("模型返回空内容。请重试或换一个模型。");
       return text;
     }
   }
-  throw new Error("The text model had not answered after 15 minutes. ComfyUI may be busy with renders.");
+  throw new Error("文本模型在 15 分钟内没有返回。ComfyUI 可能仍在处理渲染任务。");
 }
 
 // What the last answer saw: how many pictures went with it, whether the model had to do without them, and what
@@ -164,7 +166,7 @@ export const chatOptions = (given) =>
 const MB = 1024 * 1024;
 
 async function gpuFree() {
-  const stats = await fetch("/system_stats").then((reply) => reply.json());
+  const stats = await fetch(serverURL("/system_stats")).then((reply) => reply.json());
   return (stats.devices || []).filter((device) => device.type !== "cpu").reduce((sum, device) => sum + (device.vram_free || 0), 0);
 }
 
@@ -174,10 +176,10 @@ async function gpuFree() {
 // Says "freed", "none" (nothing was loaded), "busy" or "failed". The next render loads the models again.
 export async function freeComfyMemory() {
   try {
-    const queue = await fetch("/queue").then((reply) => reply.json());
+    const queue = await fetch(serverURL("/queue")).then((reply) => reply.json());
     if ((queue.queue_running || []).length || (queue.queue_pending || []).length) return "busy";
     const before = await gpuFree();
-    const reply = await fetch("/free", { method: "POST", headers: { "Content-Type": "application/json" },
+    const reply = await fetch(serverURL("/free"), { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ unload_models: true, free_memory: true }) });
     if (!reply.ok) return "failed";
     let most = before;
@@ -238,7 +240,7 @@ async function askOnce(given, system, user, pictures) {
     const content = reply?.message?.content;
     const text = typeof content === "string" ? content
       : Array.isArray(content) ? content.map((part) => (typeof part === "string" ? part : part?.text || "")).join("") : "";
-    if (!text.trim()) throw new Error("The model answered with nothing. Try again, or another model.");
+    if (!text.trim()) throw new Error("模型返回空内容。请重试或换一个模型。");
     return text;
   } catch (error) {
     throw new Error(explain(error, given));
@@ -251,8 +253,8 @@ async function askOnce(given, system, user, pictures) {
 export async function listModels(given) {
   if (given.type === "comfyui") {
     // ComfyUI's text encoders, the recommended one first. Many are encoders only and cannot write.
-    const found = await fetch("/models/text_encoders").then((r) => r.json()).catch(() => null);
-    if (!Array.isArray(found)) throw new Error("ComfyUI did not list its text encoders.");
+    const found = await fetch(serverURL("/models/text_encoders")).then((r) => r.json()).catch(() => null);
+    if (!Array.isArray(found)) throw new Error("无法读取 ComfyUI 文本编码器列表。");
     return found.filter((name) => typeof name === "string").sort((a, b) => (b === COMFY_MODEL) - (a === COMFY_MODEL) || a.localeCompare(b));
   }
   const model = await client(given);
@@ -274,7 +276,7 @@ export async function test(given) {
 export function parseJson(text) {
   const cleaned = String(text).replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const starts = [cleaned.indexOf("{"), cleaned.indexOf("[")].filter((at) => at >= 0);
-  if (!starts.length) throw new Error("The model did not answer in the form asked for. Try again, or another model.");
+  if (!starts.length) throw new Error("模型返回的格式有误。请重试或换一个模型。");
   const start = Math.min(...starts);
   const close = cleaned[start] === "{" ? "}" : "]";
   for (let end = cleaned.lastIndexOf(close); end > start; end = cleaned.lastIndexOf(close, end - 1)) {
@@ -282,7 +284,7 @@ export function parseJson(text) {
       return JSON.parse(cleaned.slice(start, end + 1));
     } catch (_) {}
   }
-  throw new Error("The model did not answer in the form asked for. Try again, or another model.");
+  throw new Error("模型返回的格式有误。请重试或换一个模型。");
 }
 
 const RULES = `You write shots for MiniMax H3, a model that makes one video clip with sound from a text description.
@@ -332,7 +334,7 @@ function picturesNote(pictures) {
 const shotOf = (clip) => Object.fromEntries(FIELDS.map((key) => [key, clean(clip[key])]));
 
 function fieldsFrom(value, seconds) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The model did not answer in the form asked for. Try again, or another model.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("模型返回的格式有误。请重试或换一个模型。");
   const made = {};
   for (const key of FIELDS) made[key] = clean(value[key]);
   if (!made.action) throw new Error("The model left What happens empty. Try again, or another model.");

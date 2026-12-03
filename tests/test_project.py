@@ -142,6 +142,7 @@ class ReferencePromptTest(unittest.TestCase):
 class ProjectTest(unittest.TestCase):
     def test_slug_keeps_paths_inside_the_folder(self):
         self.assertEqual(slug("My Scene"), "My_Scene")
+        self.assertEqual(slug("../殿前 对话"), "殿前_对话")
         self.assertEqual(slug("../../etc"), "etc")
         with self.assertRaises(ValueError):
             slug("../..")

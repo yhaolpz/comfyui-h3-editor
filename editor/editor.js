@@ -44,6 +44,51 @@ function stageForNode(node) {
   return "";
 }
 
+const stageLabels = {
+  "Reading the prompt": "正在读取提示词",
+  "Sampling": "正在采样",
+  "Decoding the picture": "正在解码画面",
+  "Decoding the sound": "正在解码音频",
+  "Preparing the final size": "正在准备成片尺寸",
+  "Finding the performer": "正在定位表演者",
+  "Tracking poses": "正在追踪姿势",
+  "Drawing the pose guide": "正在绘制姿势引导",
+  "Preparing clean refine model": "正在准备精修模型",
+  "Loading SAM 3.1": "正在加载 SAM 3.1",
+  "Isolating the character": "正在分离角色",
+  "Tracking subject mask (SAM 3.1)": "正在追踪主体遮罩（SAM 3.1）",
+  "Applying edit mask": "正在应用编辑遮罩",
+  "Applying refine edit mask": "正在应用精修遮罩",
+  "Checking character swap": "正在检查人物替换",
+  "Compositing source plate": "正在合成原始画面",
+  "Loading extra cast angle": "正在加载角色补充视角",
+  "Loading RelayVSR 2x": "正在加载 RelayVSR 2 倍放大模型",
+  "Preparing RelayVSR 2x": "正在准备 RelayVSR 2 倍放大",
+  "Upscaling 2x (RelayVSR)": "正在放大 2 倍（RelayVSR）",
+  "Decoding RelayVSR 2x": "正在解码 RelayVSR 放大结果",
+  "Finishing 2x size": "正在整理 2 倍放大结果",
+  "Enlarging": "正在放大",
+  "Preparing realism refine sampler": "正在准备写实精修采样",
+  "Refining at final size": "正在精修成片尺寸",
+  "Decoding the final picture": "正在解码成片画面",
+  "Assembling": "正在合成",
+  "Saving": "正在保存",
+  "Slicing window": "正在截取第 {n} 段",
+  "Slicing pose window": "正在截取第 {n} 段姿势引导",
+  "Preparing window": "正在准备第 {n} 段",
+  "Locking relay window": "正在锁定第 {n} 段接力窗口",
+  "Refining 1088p window": "正在精修第 {n} 段（1088p）",
+  "Sampling window": "正在采样第 {n} 段",
+  "Decoding window": "正在解码第 {n} 段",
+  "Joining window": "正在拼接第 {n} 段",
+};
+
+function localizedStageForNode(node) {
+  const stage = stageForNode(node);
+  const window = stage.match(/^(.* window) (\d+)$/);
+  return window ? (stageLabels[window[1]] || stage).replace("{n}", window[2]) : stageLabels[stage] || stage;
+}
+
 function isSteppedNode(node) {
   const key = String(node || "");
   if (STEPPED.has(key)) return true;
@@ -67,6 +112,7 @@ function motionStageForNode(stages, node) {
 }
 
 import { VfxRuntime } from "./vfx-runtime.js";
+import { serverURL } from "./paths.js";
 import { buildSpriteConfig, CAST_VIEWS, installSprites } from "./sprites.js";
 import { installQueue } from "./queue.js";
 import { cropWindow, editCrop } from "./crop.js";
@@ -141,7 +187,7 @@ const here = () => (viewing() ? state.sourceFrame : state.playhead);
 const viewEnd = () => (viewing() ? sourceEnd() : sceneEnd());
 const itemLength = (item) => Math.max(1, Math.round((item.out - item.in) / (item.speed || 1)));
 const itemEnd = (item) => item.start + itemLength(item);
-const viewUrl = (file, subfolder) => "/view?type=output&filename=" + encodeURIComponent(file) + "&subfolder=" + encodeURIComponent(subfolder || "");
+const viewUrl = (file, subfolder) => serverURL("/view?type=output&filename=" + encodeURIComponent(file) + "&subfolder=" + encodeURIComponent(subfolder || ""));
 const sorted = () => [...state.project.timeline].sort((a, b) => a.start - b.start);
 const sceneEnd = () => state.project.timeline.reduce((end, item) => Math.max(end, itemEnd(item)), 0);
 
@@ -187,7 +233,7 @@ function toast(message, bad = false, action = null) {
   }
   const dismiss = document.createElement("button");
   dismiss.className = "toast-close";
-  dismiss.setAttribute("aria-label", "Dismiss");
+  dismiss.setAttribute("aria-label", "关闭提示");
   dismiss.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
   dismiss.addEventListener("click", close);
   el.append(dismiss);
@@ -204,15 +250,15 @@ function toast(message, bad = false, action = null) {
   wait();
 }
 
-const undoAction = { label: "Undo", run: () => restore(undo, redo) };
+const undoAction = { label: "撤销", run: () => restore(undo, redo) };
 
 async function api(path, options) {
-  const response = await fetch("/h3take/api" + path, options);
+  const response = await fetch(serverURL("/h3take/api" + path), options);
   if (!response.ok) {
     const text = await response.text();
     let message = text;
     try { message = JSON.parse(text).error || text; } catch (_) {}
-    throw new Error(message || "The request failed.");
+    throw new Error(message || "请求失败。");
   }
   return response.json();
 }
@@ -250,6 +296,17 @@ async function flush() {
   await state.saving;
 }
 
+if (window.parent !== window) {
+  window.h3EditorPrepareClose = async () => {
+    if (fx.rendering) return { ok: false, message: "正在渲染视效，请完成后再退出编辑器。" };
+    document.activeElement?.blur?.();
+    await flush();
+    return unsaved()
+      ? { ok: false, message: "项目尚未保存，请检查连接后重试。" }
+      : { ok: true };
+  };
+}
+
 // Take the server's copy as the editor's own. Only safe when nothing local is waiting to be saved.
 function adopt(project, { external = false } = {}) {
   const before = state.jobs;
@@ -277,7 +334,7 @@ function adopt(project, { external = false } = {}) {
     if (state.jobs.has(id)) continue;
     const clip = clipOf(job.clip);
     if (!clip) continue;
-    if (clip.takes.some((t) => t.id === job.take)) toast(clip.name + " is ready.");
+    if (clip.takes.some((t) => t.id === job.take)) toast(clip.name + "已生成。");
     else if (clip.error && !job.reported) toast(clip.name + ": " + clip.error, true);
   }
   renderAll();
@@ -414,7 +471,7 @@ function placeTakeAsClip(source, takeId, start = sceneEnd()) {
   save();
   selectClip(clip.id, item.id);
   seek(item.start);
-  toast("Added " + clip.name + " to the timeline.", false, undoAction);
+  toast("已添加" + clip.name + "到时间线。", false, undoAction);
   return item;
 }
 
@@ -480,7 +537,7 @@ function slipSelected(frames) {
   const room = item && takeRoom(item);
   if (!room) return;
   if (!room.before && !room.after) {
-    toast("This clip already shows its whole take, so there is nothing to slip.");
+    toast("这个片段已使用整个版本，没有可滑移的余量。");
     return;
   }
   checkpoint();
@@ -573,14 +630,14 @@ function shiftFrom(frame, by, skip = null) {
 function continuedTrack(source, item, mode, frames, out = item.out) {
   if (!source.track) return null;
   if (speedOf(item) !== 1) {
-    toast("Set " + source.name + " to 100% speed to continue its track.", true);
+    toast("请将" + source.name + "设为 100% 速度再续接音轨。", true);
     return false;
   }
   const from = mode === "extend_before"
     ? source.track.from + (item.in - (frames - HOLD)) / FPS
     : source.track.from + (out - HOLD) / FPS;
   if (from < -1e-6) {
-    toast("The track starts " + (-from).toFixed(2) + " s too late for this extension.", true);
+    toast("音轨起点晚了" + (-from).toFixed(2) + "秒，无法续接。", true);
     return false;
   }
   return { ...source.track, from: Math.round(Math.max(0, from) * 1e6) / 1e6 };
@@ -726,14 +783,14 @@ function isFileDrag(event) {
 async function importFootageFiles(files, { place = true, start = null, bin = undefined } = {}) {
   const list = [...(files || [])].filter(isFootageFile);
   if (!list.length) {
-    toast("Drop a video (MP4, MOV, WebM, MKV) or a picture (PNG, JPEG, WebP).", true);
+    toast("请拖入视频（MP4、MOV、WebM、MKV）或图片（PNG、JPEG、WebP）。", true);
     return [];
   }
   const folder = state.folder;
   const targetBin = bin === undefined ? (selectedBin()?.id || null) : bin;
   let nextStart = place && Number.isFinite(start) ? Math.max(0, Math.round(start)) : null;
   const imported = [];
-  toast(list.length === 1 ? "Importing " + list[0].name : "Importing " + list.length + " files…");
+  toast(list.length === 1 ? "正在导入" + list[0].name : "正在导入" + list.length + "个文件…");
   try {
     await flush();
     for (const file of list) {
@@ -757,10 +814,10 @@ async function importFootageFiles(files, { place = true, start = null, bin = und
       selectClip(last.clip, place ? last.item : null);
       if (place) {
         const at = Number.isFinite(start) ? " at " + timecode(Math.max(0, Math.round(start))) : "";
-        toast(imported.length === 1 ? list[0].name + " is on the timeline" + at + "." : "Imported " + imported.length + " clips to the timeline" + at + ".");
+        toast(imported.length === 1 ? list[0].name + "已加入时间线" + at + "." : "已导入" + imported.length + "个片段到时间线" + at + ".");
       } else {
         const where = targetBin && binOf(targetBin) ? binOf(targetBin).name : "Clips";
-        toast(imported.length === 1 ? list[0].name + " imported to " + where + "." : "Imported " + imported.length + " clips to " + where + ".");
+        toast(imported.length === 1 ? list[0].name + "已导入到" + where + "." : "已导入" + imported.length + "个片段到" + where + ".");
       }
     }
   } catch (error) {
@@ -808,13 +865,13 @@ async function grabVoice(person) {
   const item = itemAt(state.playhead);
   const take = activeTake(clipOf(item?.clip));
   if (!take) {
-    toast("Move the playhead over a clip where they speak, then press Use the clip under the playhead.");
+    toast("把播放头移到该角色开口的片段，然后点「使用播放头所在片段」。");
     return;
   }
   try {
     const last = Math.min(item.out, item.in + 30 * FPS);
     setVoice(person, await postJson("/project/" + state.folder + "/grab_sound", { file: take.file, subfolder: take.subfolder, first: item.in, last }));
-    toast(person.name + " now speaks with the voice from " + clipOf(item.clip).name + ".");
+    toast(person.name + "已使用音色，来源是" + clipOf(item.clip).name + ".");
   } catch (error) {
     toast(error.message, true);
   }
@@ -840,18 +897,18 @@ function trackSection(clip) {
     player.controls = true;
     player.preload = "none";
     player.src = assetUrl(clip.track) + "#t=" + clip.track.from;
-    box.append(player, field("Starts this many seconds into the track", clip.track.from, (v) => {
+    box.append(player, field("从音轨的第几秒开始", clip.track.from, (v) => {
       if (Number(v) >= 0) clip.track.from = Number(v);
     }, { type: "number" }));
-    button("Remove track", () => {
+    button("移除录音轨", () => {
       checkpoint();
       delete clip.track;
       save();
       renderInspector();
     });
-    hint.textContent = "The picture is made to this sound, and the take keeps it exactly. Extend forward to carry on with the next part of the track.";
+    hint.textContent = "画面会跟随这段录音，生成版本会保留原声。向后续拍可接着使用音轨的下一段。";
   } else {
-    button("Use a sound file", async () => {
+    button("选择音频文件", async () => {
       const file = await pickFile($("voiceFile"));
       if (!file) return;
       try {
@@ -864,7 +921,7 @@ function trackSection(clip) {
         toast(error.message, true);
       }
     });
-    hint.textContent = "Hold a recorded track, such as a narration, and the picture is made to it, lips and all.";
+    hint.textContent = "使用现成录音（如旁白），按原声生成画面和口型。";
   }
   box.append(ways, hint);
   return [box];
@@ -888,7 +945,7 @@ function voiceSection(person) {
     player.preload = "none";
     player.src = assetUrl(person.voice);
     box.append(player);
-    if (person.file || person.refmod) button("Remove voice", () => setVoice(person, null));
+    if (person.file || person.refmod) button("移除音色", () => setVoice(person, null));
   }
   button(person.voice ? "Replace with a file" : "Upload a voice", async () => {
     const file = await pickFile($("voiceFile"));
@@ -899,12 +956,12 @@ function voiceSection(person) {
       toast(error.message, true);
     }
   });
-  button("Use the clip under the playhead", () => grabVoice(person));
+  button("使用播放头所在片段", () => grabVoice(person));
   const hint = document.createElement("p");
   hint.className = "hint";
   hint.textContent = person.voice
-    ? "Write @" + person.name + " in Who speaks, and their lines use this voice. Up to 30 seconds of it is used."
-    : "Give " + person.name + " a voice so every line they say sounds like the same person.";
+    ? "在「说话人」中输入 @" + person.name + "，即可让该角色使用这个音色。最多取 30 秒录音。"
+    : "给" + person.name + "添加音色，让角色各句台词保持相同的声音。";
   box.append(ways, hint);
   return box;
 }
@@ -929,7 +986,7 @@ function pickFile(input) {
 
 async function addCastFiles(files) {
   const list = [...(files || [])].filter(isPictureFile);
-  if (!list.length) return toast("Drop a PNG, JPEG or WebP picture to add to Cast.", true);
+  if (!list.length) return toast("拖入 PNG、JPEG 或 WebP 图片以添加角色。", true);
   try {
     let lastPerson = null;
     for (const file of list) {
@@ -949,7 +1006,7 @@ async function addCastFiles(files) {
       state.item = null;
       save();
       renderAll();
-      toast(list.length === 1 ? lastPerson.name + " added to Cast." : "Added " + list.length + " cast members.");
+      toast(list.length === 1 ? lastPerson.name + "已添加到角色库。" : "已添加" + list.length + "个角色。");
     }
   } catch (error) {
     toast(error.message, true);
@@ -1021,7 +1078,7 @@ function dropTarget(element, take, what = "a picture") {
     depth = 0;
     element.classList.remove("drop-hot");
     const file = [...event.dataTransfer.files].find((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
-    if (!file) return toast("Drop " + what + ": a PNG, JPEG or WebP file.", true);
+    if (!file) return toast("拖入" + what + "，支持 PNG、JPEG 或 WebP。", true);
     take(file);
   });
 }
@@ -1032,7 +1089,7 @@ async function grabFrame(clip, side) {
   const item = alone ? null : itemAt(state.playhead);
   const take = comparisonTakes(alone)?.a || activeTake(alone || clipOf(item?.clip));
   if (!take) {
-    toast("Move the playhead over a rendered clip, then press Use playhead frame.");
+    toast("把播放头移到已生成的片段，再点「使用播放头画面」。");
     return;
   }
   try {
@@ -1068,17 +1125,17 @@ function frameSlot(clip, side, label) {
   ways.className = "ways";
   text.append(title, ways);
   if (clip[side]) {
-    slot.title = "Drop a picture here to replace the " + label.toLowerCase();
+    slot.title = "拖入图片替换" + label.toLowerCase();
     ways.append(
-      iconButton("upload", "Replace the " + label.toLowerCase(), () => uploadFrame(clip, side)),
-      iconButton("close", "Remove the " + label.toLowerCase(), () => setClipFrame(clip, side, null)),
+      iconButton("upload", "替换" + label.toLowerCase(), () => uploadFrame(clip, side)),
+      iconButton("close", "移除" + label.toLowerCase(), () => setClipFrame(clip, side, null)),
     );
   } else {
     picture.append(icon("picture"));
-    slot.title = "Drop a picture here to start or end the shot on it";
+    slot.title = "拖入图片作为镜头的首帧或尾帧。";
     ways.append(
-      iconButton("grab", "Use the frame at the playhead as the " + label.toLowerCase(), () => grabFrame(clip, side)),
-      iconButton("upload", "Upload a picture as the " + label.toLowerCase(), () => uploadFrame(clip, side)),
+      iconButton("grab", "使用播放头画面作为" + label.toLowerCase(), () => grabFrame(clip, side)),
+      iconButton("upload", "上传图片作为" + label.toLowerCase(), () => uploadFrame(clip, side)),
     );
   }
   dropTarget(slot, async (file) => {
@@ -1097,8 +1154,8 @@ function inputPicture(clip, key, asset, label) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "input-picture";
-  button.setAttribute("aria-label", "Review " + label.toLowerCase());
-  button.title = "Review " + label.toLowerCase();
+  button.setAttribute("aria-label", "预览" + label.toLowerCase());
+  button.title = "预览" + label.toLowerCase();
   const image = document.createElement("img");
   image.alt = "";
   image.src = assetUrl(asset);
@@ -1140,7 +1197,7 @@ function inputPicture(clip, key, asset, label) {
 
 function castPicker(clip) {
   const title = document.createElement("h3");
-  title.textContent = "Cast in this clip";
+  title.textContent = "当前镜头出场角色";
   const picks = document.createElement("div");
   picks.className = "picks";
   const pictured = state.project.cast.filter((p) => p.file || p.refmod);
@@ -1171,7 +1228,7 @@ function castPicker(clip) {
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Write @" + pictured[0].name + " in What happens to place them in the shot.";
+  hint.textContent = "在「画面动作」中输入 @" + pictured[0].name + "，指定此角色出场。";
   return [title, picks, hint];
 }
 
@@ -1188,9 +1245,9 @@ function renderCast() {
     const button = document.createElement("button");
     button.className = "person" + (person.id === state.person ? " on" : "") + (person.voice && person.file ? " voiced" : "");
     button.dataset.person = person.id;
-    if (person.voice) button.title = (person.file ? person.name + " has a voice" : person.name + " is a voice") + " · Double-click to edit";
-    else if (person.refmod && !person.file) button.title = person.name + " · RefMod: " + person.refmod.file + " · Double-click to edit";
-    else button.title = person.name + " · Double-click to edit";
+    if (person.voice) button.title = (person.file ? person.name + "已设置音色" : person.name + "仅有音色") + " · 双击编辑";
+    else if (person.refmod && !person.file) button.title = person.name + " · RefMod: " + person.refmod.file + " · 双击编辑";
+    else button.title = person.name + " · 双击编辑";
     let image;
     if (person.file) {
       image = document.createElement("img");
@@ -1248,7 +1305,7 @@ function refmodFolder(file) {
 function refmodPreviewUrl(file) {
   const rev = file && state.refmods?.previews?.[file];
   if (!rev) return null;
-  return "/h3take/api/refmods/preview?file=" + encodeURIComponent(file) + "&v=" + encodeURIComponent(rev);
+  return serverURL("/h3take/api/refmods/preview?file=" + encodeURIComponent(file) + "&v=" + encodeURIComponent(rev));
 }
 
 function uniqueCastName(base) {
@@ -1325,7 +1382,7 @@ async function refreshRefmods({ quiet = false } = {}) {
     }
     if (!quiet) {
       const count = state.refmods.files.length;
-      toast(count ? "Found " + count + (count === 1 ? " RefMod." : " RefMods.") : "No RefMods found in models/refmods.");
+      toast(count ? "找到" + count + (count === 1 ? " RefMod." : " RefMods.") : "models/refmods 中没有找到 RefMod。");
     }
     return { refmods: state.refmods, changed };
   } catch (error) {
@@ -1346,7 +1403,7 @@ function refmodSection(person) {
   ];
   if (current && !known) options.splice(canClear ? 1 : 0, 0, [current, current + " (not found)"]);
   if (!options.length) options.push(["", "No RefMods found"]);
-  const pick = choice("RefMod file", options, current, (value) => {
+  const pick = choice("RefMod 文件", options, current, (value) => {
     if (value) person.refmod = { file: value, strength: person.refmod?.strength ?? 1 };
     else if (person.file || person.voice) delete person.refmod;
     renderCast();
@@ -1355,7 +1412,7 @@ function refmodSection(person) {
 
   const row = document.createElement("div");
   row.className = "refmod-file-row";
-  const refresh = iconButton("restore", "Refresh RefMod list from models/refmods", async () => {
+  const refresh = iconButton("restore", "刷新 models/refmods 里的 RefMod 列表", async () => {
     refresh.disabled = true;
     await refreshRefmods();
     refresh.disabled = false;
@@ -1368,25 +1425,25 @@ function refmodSection(person) {
     const sRow = document.createElement("div");
     sRow.className = "refmod-strength-row";
     const sLabel = document.createElement("span");
-    sLabel.textContent = "Strength";
-    sRow.append(sLabel, strengthSlider("RefMod strength", person.name + " RefMod strength", strength, [0, 1], 1,
+    sLabel.textContent = "强度";
+    sRow.append(sLabel, strengthSlider("RefMod strength", person.name + " RefMod 强度", strength, [0, 1], 1,
       (v) => { if (person.refmod) person.refmod.strength = v; }));
     parts.push(sRow);
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  if (!state.refmods.installed) hint.textContent = "Renders leave this RefMod out: the ComfyUI-MiniMaxH3Mod pack is not installed.";
-  else if (current && !known) hint.textContent = "Renders leave it out until " + current + " is in models/refmods.";
-  else if (!state.refmods.files.length) hint.textContent = "No RefMods in models/refmods yet. Add a .safetensors file there and press Refresh, or make one with the pack's Create H3 RefMod node.";
-  else if (person.refmod && !person.file) hint.textContent = "With no picture, shots render on the prompt-only model, so describe them in their description. A whole RefMod can make drafts several times slower.";
-  else hint.textContent = "A reference saved with the ComfyUI-MiniMaxH3Mod pack, added to every shot with " + person.name + ". A whole RefMod can make drafts several times slower.";
+  if (!state.refmods.installed) hint.textContent = "未安装 ComfyUI-MiniMaxH3Mod，生成时会跳过这个 RefMod。";
+  else if (current && !known) hint.textContent = "生成时会跳过此项，直到" + current + "放入 models/refmods。";
+  else if (!state.refmods.files.length) hint.textContent = "models/refmods 中还没有 RefMod。放入 .safetensors 文件后刷新，也可用 Create H3 RefMod 节点制作。";
+  else if (person.refmod && !person.file) hint.textContent = "没有图片时，镜头会使用纯提示词模型，请在角色描述里写清外貌。完整 RefMod 可能让草稿生成明显变慢。";
+  else hint.textContent = "来自 ComfyUI-MiniMaxH3Mod 的参考，将应用于所有包含此角色的镜头 · " + person.name + ". A whole RefMod can make drafts several times slower.";
   parts.push(hint);
   if (state.refmods.installed && person.file) {
     const making = current && !known;
     const make = document.createElement("button");
     make.className = "quiet wide";
     make.dataset.key = "Make a RefMod";
-    make.textContent = making ? "Making the RefMod" : person.refmod ? "Make it again from these pictures" : "Make a RefMod from these pictures";
+    make.textContent = making ? "正在制作 RefMod" : person.refmod ? "用这些图片重新制作" : "用这些图片制作 RefMod";
     make.disabled = making;
     make.addEventListener("click", () => makeRefmod(person));
     parts.push(make);
@@ -1408,7 +1465,7 @@ $("inspector").addEventListener("drop", (event) => {
     live.cast = [...(live.cast || []), id];
     save();
     renderInspector();
-    toast(person.name + " is now in the cast of " + live.name + ".");
+    toast(person.name + "现在出场于" + live.name + ".");
   }, 0);
 });
 
@@ -1484,7 +1541,7 @@ const castMention = (() => {
     menu.className = "menu cast-mention-menu";
     menu.setAttribute("popover", "manual");
     menu.setAttribute("role", "listbox");
-    menu.setAttribute("aria-label", "Cast members");
+    menu.setAttribute("aria-label", "角色列表");
     menu.addEventListener("mousedown", (event) => event.preventDefault());
     document.body.append(menu);
     return menu;
@@ -1583,7 +1640,7 @@ const castMention = (() => {
       save();
       renderInspector();
       restoreFocus(focus);
-      toast(person.name + " is now in the cast of " + clip.name + ".");
+      toast(person.name + "现在出场于" + clip.name + ".");
     }
   };
 
@@ -1631,7 +1688,7 @@ const castMention = (() => {
         if (picCount) facts.push(picCount === 1 ? "1 picture" : picCount + " pictures");
         if (person.voice) facts.push("Voice");
         if (person.refmod) facts.push("RefMod");
-        meta.textContent = facts.join(" · ") || "Cast member";
+        meta.textContent = facts.join(" · ") || "角色";
       }
       info.append(name, meta);
 
@@ -1640,12 +1697,12 @@ const castMention = (() => {
       if (mode === "voice" && person.voice) {
         const pill = document.createElement("span");
         pill.className = "cast-mention-tag voice";
-        pill.textContent = "Voice";
+        pill.textContent = "音色";
         btn.append(pill);
       } else if (inClip.has(person.id)) {
         const pill = document.createElement("span");
         pill.className = "cast-mention-tag in-shot";
-        pill.textContent = "In shot";
+        pill.textContent = "已出场";
         btn.append(pill);
       }
 
@@ -1746,7 +1803,7 @@ async function makeRefmod(person) {
     const name = reply.results[0].refmod;
     adopt(await api("/project/" + state.folder));
     renderAll();
-    toast("Making a RefMod from the pictures of " + person.name + ". It takes a minute or so.");
+    toast("正在用参考图制作 RefMod · " + person.name + ". It takes a minute or so.");
     for (let tries = 0; tries < 90; tries++) {
       await new Promise((done) => setTimeout(done, 4000));
       const refmods = await api("/refmods");
@@ -1755,10 +1812,10 @@ async function makeRefmod(person) {
       syncRefmodMenu();
       renderCast();
       renderInspector();
-      toast("The RefMod of " + person.name + " is ready. New renders with " + person.name + " use it.");
+      toast("角色 RefMod · " + person.name + "已就绪。后续生成包含" + person.name + "的镜头会应用它。");
       return;
     }
-    toast("The RefMod of " + person.name + " has not appeared yet. Look at the ComfyUI log if it does not.", true);
+    toast("角色 RefMod · " + person.name + "尚未出现。如持续等待，请查看 ComfyUI 日志。", true);
   } catch (error) {
     toast(error.message, true);
   }
@@ -1778,14 +1835,14 @@ function addRefmodMember(file = state.refmods.files[0]) {
   save();
   renderAll();
   showWorkspacePanel("inspector");
-  toast(person.name + " added to Cast.", false, undoAction);
+  toast(person.name + "已添加到角色库。", false, undoAction);
   return person;
 }
 
 function openRefmodPicker() {
   let query = "";
   let refreshing = false;
-  openPanelDialog("Add RefMod", () => {
+  openPanelDialog("添加 RefMod", () => {
     const files = state.refmods?.files || [];
     const cast = state.project?.cast || [];
     const usedBy = new Map();
@@ -1799,8 +1856,8 @@ function openRefmodPicker() {
     const filter = document.createElement("input");
     filter.type = "search";
     filter.className = "refmod-search";
-    filter.placeholder = "Filter RefMods…";
-    filter.setAttribute("aria-label", "Filter RefMods");
+    filter.placeholder = "筛选 RefMod…";
+    filter.setAttribute("aria-label", "筛选 RefMod");
     filter.value = query;
     const count = document.createElement("span");
     count.className = "refmod-picker-count";
@@ -1812,7 +1869,7 @@ function openRefmodPicker() {
     refresh.addEventListener("click", async () => {
       refreshing = true;
       refresh.disabled = true;
-      refresh.lastChild.textContent = "Refreshing…";
+      refresh.lastChild.textContent = "正在刷新…";
       await refreshRefmods();
       refreshing = false;
       if ($("panelDialog").open) drawPanelDialog();
@@ -1821,10 +1878,10 @@ function openRefmodPicker() {
     bar.append(count, refresh);
 
     if (!files.length) {
-      count.textContent = "0 RefMods";
+      count.textContent = "0 个 RefMod";
       const empty = document.createElement("p");
       empty.className = "hint refmod-empty";
-      empty.textContent = "No RefMod files found in ComfyUI/models/refmods yet. Add .safetensors RefMods there (with optional same-name .png or .jpg previews) and press Refresh.";
+      empty.textContent = "ComfyUI/models/refmods 中还没有文件。请放入 .safetensors 格式的 RefMod 后刷新。可加同名 PNG 或 JPG 作预览。";
       return [bar, empty];
     }
 
@@ -1860,7 +1917,7 @@ function openRefmodPicker() {
       if (owner) {
         const tag = document.createElement("span");
         tag.className = "refmod-used";
-        tag.textContent = "In cast · " + owner;
+        tag.textContent = "已加入角色库 · " + owner;
         meta.append(tag);
       }
 
@@ -1884,7 +1941,7 @@ function openRefmodPicker() {
         ? shown + " of " + files.length + (files.length === 1 ? " RefMod" : " RefMods")
         : files.length + (files.length === 1 ? " RefMod" : " RefMods");
       emptyFilter.hidden = shown > 0;
-      emptyFilter.textContent = shown ? "" : "No RefMods match \"" + query.trim() + "\".";
+      emptyFilter.textContent = shown ? "" : "没有匹配的 RefMod：“" + query.trim() + "\".";
     };
 
     for (const row of cards) grid.append(row.card);
@@ -1896,7 +1953,7 @@ function openRefmodPicker() {
 
     const tip = document.createElement("p");
     tip.className = "hint";
-    tip.textContent = "Pick a RefMod to add it to Cast. Same-name .png, .jpg or .webp images beside .safetensors files in models/refmods show as previews.";
+    tip.textContent = "选择 RefMod 添加到角色库。models/refmods 中与权重同名的 PNG、JPG 或 WebP 文件会作为预览。";
     return [bar, grid, emptyFilter, tip];
   }, false);
   $("panelDialog").classList.add("catalog");
@@ -2047,7 +2104,7 @@ function castViewSelect(person, index, label, onChange) {
   const select = document.createElement("select");
   select.className = "picture-view";
   select.setAttribute("aria-label", label);
-  select.title = "Direction tag for Sprite Draft view routing";
+  select.title = "精灵动画草稿使用的方向标签";
   for (const [val, text] of CAST_VIEWS) select.append(new Option(text, val));
   select.value = current;
   select.addEventListener("click", (event) => event.stopPropagation());
@@ -2064,13 +2121,13 @@ function castViewSelect(person, index, label, onChange) {
 async function addPicturesToPerson(person, rawFiles, { onStart = null, onEnd = null, onAdded = null } = {}) {
   const files = [...(rawFiles || [])].filter(isPictureFile);
   if (!files.length) {
-    toast("Drop or choose PNG, JPEG or WebP pictures.", true);
+    toast("拖入或选择 PNG、JPEG 或 WebP 图片。", true);
     return;
   }
   const existing = castPicturesOf(person);
   const room = Math.max(0, CAST_PICTURES - existing.length);
   if (!room) {
-    toast(person.name + " already has " + CAST_PICTURES + " pictures. Replace or remove one first.", true);
+    toast(person.name + "已有" + CAST_PICTURES + "张图片。请先替换或移除一张。", true);
     return;
   }
   const toUpload = files.slice(0, room);
@@ -2087,7 +2144,7 @@ async function addPicturesToPerson(person, rawFiles, { onStart = null, onEnd = n
     onAdded?.(firstNewIndex);
     renderAll();
     const msg = added === 1 ? "Added 1 picture to " + person.name + "." : "Added " + added + " pictures to " + person.name + ".";
-    toast(skipped ? msg + " " + skipped + " skipped (limit is " + CAST_PICTURES + ")." : msg, false, undoAction);
+    toast(skipped ? msg + " " + skipped + "张已跳过（最多" + CAST_PICTURES + ")." : msg, false, undoAction);
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -2099,7 +2156,7 @@ async function replacePersonPicture(person, index, { onReplaced = null } = {}) {
   const file = await pickFile($("castFile"));
   if (!file) return false;
   if (!isPictureFile(file)) {
-    toast("Choose a PNG, JPEG or WebP picture.", true);
+    toast("请选择 PNG、JPEG 或 WebP 图片。", true);
     return false;
   }
   try {
@@ -2109,7 +2166,7 @@ async function replacePersonPicture(person, index, { onReplaced = null } = {}) {
     save();
     onReplaced?.(index);
     renderAll();
-    toast("Replaced " + (index === 0 ? "main picture" : "picture #" + (index + 1)) + " of " + person.name + ".", false, undoAction);
+    toast("已替换" + (index === 0 ? "主参考图" : "参考图 #" + (index + 1)) + " of " + person.name + ".", false, undoAction);
     return true;
   } catch (error) {
     toast(error.message, true);
@@ -2188,7 +2245,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
     clampPan();
     canvas.style.transform = `translate3d(${panX.toFixed(1)}px, ${panY.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
     stage.classList.toggle("zoomed", scale > 1.01);
-    zoomResetBtn.textContent = scale <= 1.01 ? "Fit" : Math.round(scale * 100) + "%";
+    zoomResetBtn.textContent = scale <= 1.01 ? "适应窗口" : Math.round(scale * 100) + "%";
     zoomOutBtn.disabled = scale <= 1.01;
     zoomInBtn.disabled = scale >= 6;
   };
@@ -2242,7 +2299,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
       img.dataset.src = url;
       img.src = url;
     }
-    img.alt = person.name + " reference " + (index + 1);
+    img.alt = person.name + "参考图 " + (index + 1);
     resetZoom();
     updateMeta();
 
@@ -2252,7 +2309,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
     makeMainBtn.hidden = index === 0;
     const removable = canRemoveCastPicture(person, pics.length);
     removeBtn.disabled = !removable;
-    removeBtn.title = removable ? "Remove this picture" : "A picture-only cast member needs at least one picture. Use Replace instead.";
+    removeBtn.title = removable ? "移除此图片" : "仅有图片的角色至少需要一张参考图，请使用「替换」。";
 
     strip.hidden = !multi;
     if (multi) {
@@ -2261,13 +2318,13 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
         btn.type = "button";
         btn.className = "cast-lightbox-thumb" + (i === index ? " active" : "");
         btn.setAttribute("aria-pressed", String(i === index));
-        btn.setAttribute("aria-label", i === 0 ? "Main picture" : "Picture " + (i + 1));
+        btn.setAttribute("aria-label", i === 0 ? "主参考图" : "参考图 " + (i + 1));
         const thumb = document.createElement("img");
         thumb.src = assetUrl(entry);
         thumb.alt = "";
         const num = document.createElement("span");
         num.className = "cast-lightbox-num" + (i === 0 ? " main" : "");
-        num.textContent = i === 0 ? "Main" : "#" + (i + 1);
+        num.textContent = i === 0 ? "主图" : "#" + (i + 1);
         btn.append(thumb, num);
         btn.addEventListener("click", () => {
           index = i;
@@ -2354,7 +2411,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
       save();
       renderAll();
       draw();
-      toast("Promoted to main picture for " + person.name + ".", false, undoAction);
+      toast("已设为主参考图 · " + person.name + ".", false, undoAction);
     }
   };
   const onReplace = async () => {
@@ -2367,7 +2424,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
     const person = live();
     if (!person) return;
     if (!canRemoveCastPicture(person)) {
-      toast("A picture-only cast member needs at least one picture. Use Replace instead.", true);
+      toast("仅有图片的角色至少需要一张参考图，请使用「替换」。", true);
       return;
     }
     checkpoint();
@@ -2378,7 +2435,7 @@ function openCastLightbox(personId, startIndex = 0, { onSelect = null } = {}) {
       renderAll();
       if (!remaining) dialog.close();
       else draw();
-      toast("Removed picture from " + person.name + ".", false, undoAction);
+      toast("已移除参考图 · " + person.name + ".", false, undoAction);
     }
   };
   const onClose = () => dialog.close();
@@ -2440,7 +2497,7 @@ function removePerson(person) {
   if (state.person === person.id) state.person = null;
   save();
   renderAll();
-  toast("Removed " + person.name + " from the cast.", false, undoAction);
+  toast("已移除" + person.name + "（角色库）。", false, undoAction);
 }
 
 function renderPerson(panel, person) {
@@ -2452,7 +2509,7 @@ function renderPerson(panel, person) {
   const title = document.createElement("h2");
   title.className = "head-title";
   title.textContent = person.name;
-  row.append(title, trashButton("Remove " + person.name + " from the cast", () => removePerson(person)));
+  row.append(title, trashButton("移除" + person.name + "（角色库）", () => removePerson(person)));
   const line = document.createElement("p");
   line.className = "status";
   const has = [];
@@ -2460,7 +2517,7 @@ function renderPerson(panel, person) {
   if (person.voice) has.push("a voice");
   if (person.refmod) has.push("RefMod: " + refmodLabel(person.refmod.file));
   const used = state.project.clips.filter((c) => (c.cast || []).includes(person.id)).length;
-  line.textContent = has.join(", ") + (used ? ". In " + used + (used === 1 ? " clip" : " clips") : ". Not in a clip yet");
+  line.textContent = has.join(", ") + (used ? ". In " + used + (used === 1 ? "个镜头" : "个镜头") : ". Not in a clip yet");
   head.append(row, line);
   // The panel keeps who they are at a glance, with RefMod controls directly below and full details in the dialog.
   const card = document.createElement("div");
@@ -2468,8 +2525,8 @@ function renderPerson(panel, person) {
   const thumb = document.createElement("button");
   thumb.type = "button";
   thumb.className = "person-thumb";
-  thumb.title = "Edit " + person.name;
-  thumb.setAttribute("aria-label", "Edit " + person.name);
+  thumb.title = "编辑" + person.name;
+  thumb.setAttribute("aria-label", "编辑" + person.name);
   thumb.addEventListener("click", () => openPerson(person.id));
   if (person.file) {
     const image = document.createElement("img");
@@ -2487,7 +2544,7 @@ function renderPerson(panel, person) {
   card.append(thumb);
   const words = document.createElement("p");
   words.className = "person-words";
-  words.textContent = String(person.description || "").trim() || (person.file || person.refmod ? "No description yet." : "No description of the voice yet.");
+  words.textContent = String(person.description || "").trim() || (person.file || person.refmod ? "尚无描述。" : "尚无音色描述。");
   card.append(words);
   const edit = document.createElement("button");
   edit.className = "quiet wide";
@@ -2499,12 +2556,12 @@ function renderPerson(panel, person) {
       : "Voice and description";
   edit.append(icon("pen"), editLabel);
   edit.addEventListener("click", () => openPerson(person.id));
-  const name = field("Name", person.name, (v) => {
+  const name = field("名称", person.name, (v) => {
     person.name = v.trim() || person.name;
     title.textContent = person.name;
     renderCast();
   });
-  const sections = [head, section("About", [card, name, edit, catalogRow(person)], "person")];
+  const sections = [head, section("基本信息", [card, name, edit, catalogRow(person)], "person")];
   if (state.refmods.installed || person.refmod) {
     sections.push(disclosure(
       "RefMod",
@@ -2542,7 +2599,7 @@ function openPerson(id) {
     }
     const pics = castPicturesOf(person);
     if (!pics.length) {
-      toast("Add at least one reference picture first.", true);
+      toast("请先添加至少一张参考图。", true);
       return;
     }
     const given = writer.settings();
@@ -2570,7 +2627,7 @@ function openPerson(id) {
         aiState.status = "Described from " + pics.length + (pics.length === 1 ? " picture." : " pictures.") + freed;
         save();
         renderAll();
-        toast("Description filled from reference pictures.", false, undoAction);
+        toast("已根据参考图填写描述。", false, undoAction);
       } else {
         aiState.suggestion = made;
         aiState.status = "Generated from " + pics.length + (pics.length === 1 ? " picture." : " pictures.") + " Review before replacing." + freed;
@@ -2596,7 +2653,7 @@ function openPerson(id) {
     });
   };
 
-  openPanelDialog(() => live()?.name || "Cast member", () => {
+  openPanelDialog(() => live()?.name || "角色", () => {
     const person = live();
     if (!person) return null;
     const pics = castPicturesOf(person);
@@ -2623,7 +2680,7 @@ function openPerson(id) {
     addHeaderBtn.dataset.key = "Add cast pictures";
     addHeaderBtn.append(icon("plus"), uploading ? "Uploading…" : "Add pictures");
     addHeaderBtn.disabled = Boolean(uploading) || pics.length >= CAST_PICTURES;
-    addHeaderBtn.title = pics.length >= CAST_PICTURES ? "Maximum of " + CAST_PICTURES + " pictures reached" : "Choose one or more pictures to add";
+    addHeaderBtn.title = pics.length >= CAST_PICTURES ? "已达上限：" + CAST_PICTURES + "张图片" : "选择一张或多张图片";
     addHeaderBtn.addEventListener("click", triggerAddFiles);
     refHead.append(refTitle, countPill, addHeaderBtn);
     refSection.append(refHead);
@@ -2637,11 +2694,11 @@ function openPerson(id) {
       previewBtn.type = "button";
       previewBtn.className = "cast-stage-preview";
       previewBtn.dataset.key = "Inspect active picture";
-      previewBtn.setAttribute("aria-label", "Enlarge and inspect " + (selectedIndex === 0 ? "main picture" : "picture " + (selectedIndex + 1)));
-      previewBtn.title = "Click to inspect full size";
+      previewBtn.setAttribute("aria-label", "放大查看" + (selectedIndex === 0 ? "主参考图" : "参考图 " + (selectedIndex + 1)));
+      previewBtn.title = "点击查看原尺寸";
       const heroImg = document.createElement("img");
       heroImg.src = assetUrl(active);
-      heroImg.alt = person.name + (selectedIndex === 0 ? " (main picture)" : " (picture " + (selectedIndex + 1) + ")");
+      heroImg.alt = person.name + (selectedIndex === 0 ? "（主参考图）" : "（参考图 " + (selectedIndex + 1) + ")");
       const badge = document.createElement("span");
       badge.className = "cast-slot-pill" + (selectedIndex === 0 ? " main" : "");
       badge.textContent = (selectedIndex === 0 ? "#1 Main" : "#" + (selectedIndex + 1)) + (active.view ? " · " + castViewLabel(active.view) : "");
@@ -2668,7 +2725,7 @@ function openPerson(id) {
       inspectBtn.type = "button";
       inspectBtn.className = "quiet small";
       inspectBtn.append(icon("expand"), "Inspect");
-      inspectBtn.title = "Open zoomable full-size inspector";
+      inspectBtn.title = "打开可缩放的原图预览";
       inspectBtn.addEventListener("click", () => previewBtn.click());
 
       const replaceBtn = document.createElement("button");
@@ -2676,7 +2733,7 @@ function openPerson(id) {
       replaceBtn.className = "quiet small";
       replaceBtn.dataset.key = "Replace active picture";
       replaceBtn.append(icon("swap"), "Replace");
-      replaceBtn.title = "Replace this picture while keeping its order and view tag";
+      replaceBtn.title = "替换图片，保留顺序和角度标签";
       replaceBtn.addEventListener("click", () => replacePersonPicture(person, selectedIndex));
 
       barLeft.append(inspectBtn, replaceBtn);
@@ -2686,28 +2743,28 @@ function openPerson(id) {
         mainBtn.type = "button";
         mainBtn.className = "quiet small";
         mainBtn.append(icon("star"), "Make main");
-        mainBtn.title = "Move this picture to #1 Main";
+        mainBtn.title = "将此图片设为第 1 张主参考图";
         mainBtn.addEventListener("click", () => {
           checkpoint();
           if (promoteCastPicture(person, selectedIndex)) {
             selectedIndex = 0;
             save();
             renderAll();
-            toast("Promoted to main picture for " + person.name + ".", false, undoAction);
+            toast("已设为主参考图 · " + person.name + ".", false, undoAction);
           }
         });
         barLeft.append(mainBtn);
       }
 
       const removable = canRemoveCastPicture(person, pics.length);
-      const removeBtn = iconButton("trash", removable ? "Remove this picture" : "Picture-only cast members need at least one picture — use Replace instead", () => {
+      const removeBtn = iconButton("trash", removable ? "移除此图片" : "仅有图片的角色至少需要一张参考图，请使用「替换」", () => {
         if (!removable) return;
         checkpoint();
         if (removeCastPicture(person, selectedIndex)) {
           selectedIndex = Math.max(0, Math.min(selectedIndex, castPicturesOf(person).length - 1));
           save();
           renderAll();
-          toast("Removed picture from " + person.name + ".", false, undoAction);
+          toast("已移除参考图 · " + person.name + ".", false, undoAction);
         }
       });
       removeBtn.classList.add("cast-stage-remove");
@@ -2719,7 +2776,7 @@ function openPerson(id) {
       if (pics.length > 1) {
         const orderGroup = document.createElement("div");
         orderGroup.className = "cast-order-tools";
-        const moveLeft = iconButton("left", "Move picture earlier in order", () => {
+        const moveLeft = iconButton("left", "前移此图片", () => {
           checkpoint();
           if (moveCastPicture(person, selectedIndex, selectedIndex - 1)) {
             selectedIndex -= 1;
@@ -2728,7 +2785,7 @@ function openPerson(id) {
           }
         });
         moveLeft.disabled = selectedIndex === 0;
-        const moveRight = iconButton("right", "Move picture later in order", () => {
+        const moveRight = iconButton("right", "后移此图片", () => {
           checkpoint();
           if (moveCastPicture(person, selectedIndex, selectedIndex + 1)) {
             selectedIndex += 1;
@@ -2747,7 +2804,7 @@ function openPerson(id) {
       const strip = document.createElement("div");
       strip.className = "cast-strip";
       strip.setAttribute("role", "list");
-      strip.setAttribute("aria-label", "Reference pictures in priority order");
+      strip.setAttribute("aria-label", "按优先顺序排列的参考图");
 
       const clearDropMarks = () => {
         for (const el of strip.querySelectorAll(".cast-tile")) el.classList.remove("drop-before", "drop-after");
@@ -2762,12 +2819,12 @@ function openPerson(id) {
 
         const thumbWrap = document.createElement("div");
         thumbWrap.className = "cast-tile-thumb";
-        thumbWrap.title = pics.length > 1 ? "Click to select · Double-click to inspect · Drag to reorder" : "Click to select · Double-click to inspect";
+        thumbWrap.title = pics.length > 1 ? "点击选中 · 双击查看 · 拖动排序" : "点击选中 · 双击查看";
 
         const imgBtn = document.createElement("button");
         imgBtn.type = "button";
         imgBtn.className = "cast-tile-hit";
-        imgBtn.setAttribute("aria-label", (idx === 0 ? "Main picture" : "Picture " + (idx + 1)) + (entry.view ? ", " + castViewLabel(entry.view) : ""));
+        imgBtn.setAttribute("aria-label", (idx === 0 ? "主参考图" : "参考图 " + (idx + 1)) + (entry.view ? ", " + castViewLabel(entry.view) : ""));
         imgBtn.setAttribute("aria-pressed", String(idx === selectedIndex));
         const thumbImg = document.createElement("img");
         thumbImg.src = assetUrl(entry);
@@ -2792,7 +2849,7 @@ function openPerson(id) {
 
         const orderBadge = document.createElement("span");
         orderBadge.className = "cast-tile-badge" + (idx === 0 ? " main" : "");
-        orderBadge.textContent = idx === 0 ? "Main" : "#" + (idx + 1);
+        orderBadge.textContent = idx === 0 ? "主图" : "#" + (idx + 1);
 
         const quickActions = document.createElement("div");
         quickActions.className = "cast-tile-actions";
@@ -2800,8 +2857,8 @@ function openPerson(id) {
         const qZoom = document.createElement("button");
         qZoom.type = "button";
         qZoom.className = "cast-tile-act";
-        qZoom.title = "Inspect full size";
-        qZoom.setAttribute("aria-label", "Inspect picture " + (idx + 1));
+        qZoom.title = "查看原图";
+        qZoom.setAttribute("aria-label", "查看参考图 " + (idx + 1));
         qZoom.append(icon("expand"));
         qZoom.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -2817,8 +2874,8 @@ function openPerson(id) {
         const qReplace = document.createElement("button");
         qReplace.type = "button";
         qReplace.className = "cast-tile-act";
-        qReplace.title = "Replace this picture";
-        qReplace.setAttribute("aria-label", "Replace picture " + (idx + 1));
+        qReplace.title = "替换此图片";
+        qReplace.setAttribute("aria-label", "替换参考图 " + (idx + 1));
         qReplace.append(icon("swap"));
         qReplace.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -2832,8 +2889,8 @@ function openPerson(id) {
           const qRemove = document.createElement("button");
           qRemove.type = "button";
           qRemove.className = "cast-tile-act danger";
-          qRemove.title = "Remove this picture";
-          qRemove.setAttribute("aria-label", "Remove picture " + (idx + 1));
+          qRemove.title = "移除此图片";
+          qRemove.setAttribute("aria-label", "移除参考图 " + (idx + 1));
           qRemove.append(icon("close"));
           qRemove.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -2843,7 +2900,7 @@ function openPerson(id) {
               if (selectedIndex >= afterLen) selectedIndex = Math.max(0, afterLen - 1);
               save();
               renderAll();
-              toast("Removed picture from " + person.name + ".", false, undoAction);
+              toast("已移除参考图 · " + person.name + ".", false, undoAction);
             }
           });
           quickActions.append(qRemove);
@@ -2851,7 +2908,7 @@ function openPerson(id) {
 
         thumbWrap.append(imgBtn, orderBadge, quickActions);
 
-        const viewSelect = castViewSelect(person, idx, "View tag for " + (idx === 0 ? "main picture" : "picture " + (idx + 1)) + " of " + person.name, () => redraw());
+        const viewSelect = castViewSelect(person, idx, "角度标签 · " + (idx === 0 ? "主参考图" : "参考图 " + (idx + 1)) + " of " + person.name, () => redraw());
 
         // Drag-to-reorder listeners
         tile.addEventListener("dragstart", (event) => {
@@ -2914,15 +2971,15 @@ function openPerson(id) {
         addTile.type = "button";
         addTile.className = "cast-tile-add";
         addTile.disabled = Boolean(uploading);
-        addTile.title = "Add more pictures, or drop PNG/JPEG/WebP files here";
-        addTile.append(icon("plus"), Object.assign(document.createElement("span"), { textContent: uploading ? "Adding…" : "Add or drop" }));
+        addTile.title = "添加更多图片，或拖入 PNG、JPEG 或 WebP";
+        addTile.append(icon("plus"), Object.assign(document.createElement("span"), { textContent: uploading ? "正在添加…" : "添加或拖入" }));
         addTile.addEventListener("click", triggerAddFiles);
         strip.append(addTile);
       }
 
       const budgetHint = document.createElement("p");
       budgetHint.className = "hint cast-budget-hint";
-      budgetHint.textContent = "Main picture leads every shot; up to 9 pictures are shared per shot. Drag tiles to reorder or drop image files anywhere here.";
+      budgetHint.textContent = "主参考图优先，每个镜头共使用最多 9 张参考图。可拖动缩略图排序，也可拖入新图片。";
 
       refSection.append(stage, strip, budgetHint);
     } else {
@@ -2930,13 +2987,13 @@ function openPerson(id) {
       emptyDrop.className = "cast-empty-drop";
       emptyDrop.append(
         icon("picture"),
-        Object.assign(document.createElement("b"), { textContent: "No reference pictures yet" }),
-        Object.assign(document.createElement("span"), { textContent: "Drop PNG, JPEG or WebP files here, or add up to " + CAST_PICTURES + " pictures." }),
+        Object.assign(document.createElement("b"), { textContent: "尚无参考图" }),
+        Object.assign(document.createElement("span"), { textContent: "拖入 PNG、JPEG 或 WebP，最多可添加" + CAST_PICTURES + "张图片。" }),
       );
       const emptyAddBtn = document.createElement("button");
       emptyAddBtn.type = "button";
       emptyAddBtn.className = "quiet";
-      emptyAddBtn.textContent = uploading ? "Uploading…" : "Add pictures";
+      emptyAddBtn.textContent = uploading ? "正在上传…" : "添加图片";
       emptyAddBtn.disabled = Boolean(uploading);
       emptyAddBtn.addEventListener("click", triggerAddFiles);
       emptyDrop.append(emptyAddBtn);
@@ -2951,8 +3008,8 @@ function openPerson(id) {
       icon("upload"),
       Object.assign(document.createElement("span"), {
         textContent: remainingSlots
-          ? "Drop pictures to add (" + remainingSlots + (remainingSlots === 1 ? " slot left)" : " slots left)")
-          : "All " + CAST_PICTURES + " picture slots are full",
+          ? "拖入图片（还能添加" + remainingSlots + (remainingSlots === 1 ? "张）" : "张）")
+          : "全部" + CAST_PICTURES + "个图片位置已占满",
       }),
     );
 
@@ -2972,7 +3029,7 @@ function openPerson(id) {
     const detailsCol = document.createElement("div");
     detailsCol.className = "panel-column cast-details-col";
 
-    const nameField = field("Name", person.name, (v) => {
+    const nameField = field("名称", person.name, (v) => {
       person.name = v.trim() || person.name;
       $("panelDialogTitle").textContent = person.name;
       renderCast();
@@ -2988,7 +3045,7 @@ function openPerson(id) {
       const descId = "castDesc_" + id;
       const descLabel = document.createElement("label");
       descLabel.htmlFor = descId;
-      descLabel.textContent = "What they look like";
+      descLabel.textContent = "外貌描述";
 
       const aiTools = document.createElement("span");
       aiTools.className = "cast-ai-tools";
@@ -2999,16 +3056,16 @@ function openPerson(id) {
       describeBtn.dataset.key = "Describe from pictures";
       describeBtn.disabled = aiState.busy;
       describeBtn.title = writer.ready()
-        ? "Ask " + writer.settings().model + " to describe " + person.name + " from the reference pictures"
-        : "Set up a language model to describe " + person.name + " from the reference pictures";
-      describeBtn.append(icon("sparkle"), Object.assign(document.createElement("span"), { textContent: aiState.busy ? "Describing…" : "Describe from pictures" }));
+        ? "请" + writer.settings().model + "描述" + person.name + "（依据参考图）"
+        : "配置语言模型以描述" + person.name + "（依据参考图）";
+      describeBtn.append(icon("sparkle"), Object.assign(document.createElement("span"), { textContent: aiState.busy ? "正在分析参考图…" : "根据图片生成描述" }));
       describeBtn.addEventListener("click", () => runDescribe());
 
       const modelBtn = document.createElement("button");
       modelBtn.type = "button";
       modelBtn.className = "icon-btn quiet cast-model-btn";
-      modelBtn.setAttribute("aria-label", "Choose language model");
-      modelBtn.title = writer.ready() ? "Language model: " + writer.settings().model + " (click to change)" : "Set up language model";
+      modelBtn.setAttribute("aria-label", "选择语言模型");
+      modelBtn.title = writer.ready() ? "语言模型：" + writer.settings().model + "（点击更换）" : "配置语言模型";
       modelBtn.append(icon("settings"));
       modelBtn.addEventListener("click", () => openWriterSetup(() => redraw()));
 
@@ -3019,7 +3076,7 @@ function openPerson(id) {
       descInput.id = descId;
       descInput.className = "big";
       descInput.dataset.key = "What they look like";
-      descInput.placeholder = "Describe enduring visual traits (age, face, hair, clothing, key details) — or generate from pictures.";
+      descInput.placeholder = "描述稳定的视觉特征，例如年龄、脸型、发型、服装和关键细节。也可从参考图生成。";
       descInput.value = person.description ?? "";
       descInput.addEventListener("focus", () => checkpoint(), { once: true });
       descInput.addEventListener("input", () => {
@@ -3029,13 +3086,13 @@ function openPerson(id) {
       descField.append(labelRow, descInput);
     } else {
       descField = isVisual
-        ? field("What they look like", person.description, (v) => (person.description = v), {
+        ? field("外貌描述", person.description, (v) => (person.description = v), {
             big: true,
-            placeholder: "Describe enduring visual traits (age, face, hair, clothing, key details).",
+            placeholder: "描述年龄、脸型、发型、服装和其他稳定的视觉特征。",
           })
-        : field("How they sound", person.description, (v) => (person.description = v), {
+        : field("音色描述", person.description, (v) => (person.description = v), {
             area: true,
-            placeholder: "A warm, calm female narrator",
+            placeholder: "温和、从容的女性旁白",
           });
     }
 
@@ -3053,7 +3110,7 @@ function openPerson(id) {
         const setupBtn = document.createElement("button");
         setupBtn.type = "button";
         setupBtn.className = "quiet small";
-        setupBtn.textContent = "Model setup";
+        setupBtn.textContent = "模型配置";
         setupBtn.addEventListener("click", () => openWriterSetup(() => redraw()));
         statusRow.append(setupBtn);
       }
@@ -3065,7 +3122,7 @@ function openPerson(id) {
       preview.className = "cast-ai-preview";
       const head = document.createElement("div");
       head.className = "cast-ai-preview-head";
-      head.append(icon("sparkle"), Object.assign(document.createElement("span"), { textContent: "Suggested description" }));
+      head.append(icon("sparkle"), Object.assign(document.createElement("span"), { textContent: "建议描述" }));
       const body = document.createElement("p");
       body.className = "cast-ai-preview-text";
       body.textContent = aiState.suggestion;
@@ -3075,7 +3132,7 @@ function openPerson(id) {
       const useBtn = document.createElement("button");
       useBtn.type = "button";
       useBtn.className = "primary small";
-      useBtn.textContent = "Replace description";
+      useBtn.textContent = "替换描述";
       useBtn.addEventListener("click", () => {
         const livePerson = live();
         if (!livePerson) return;
@@ -3085,13 +3142,13 @@ function openPerson(id) {
         aiState.status = "Replaced description.";
         save();
         renderAll();
-        toast("Updated description for " + livePerson.name + ".", false, undoAction);
+        toast("已更新角色描述 · " + livePerson.name + ".", false, undoAction);
       });
 
       const appendBtn = document.createElement("button");
       appendBtn.type = "button";
       appendBtn.className = "quiet small";
-      appendBtn.textContent = "Append";
+      appendBtn.textContent = "追加";
       appendBtn.addEventListener("click", () => {
         const livePerson = live();
         if (!livePerson) return;
@@ -3102,20 +3159,20 @@ function openPerson(id) {
         aiState.status = "Appended to description.";
         save();
         renderAll();
-        toast("Appended description for " + livePerson.name + ".", false, undoAction);
+        toast("已追加角色描述 · " + livePerson.name + ".", false, undoAction);
       });
 
       const retryBtn = document.createElement("button");
       retryBtn.type = "button";
       retryBtn.className = "quiet small";
-      retryBtn.textContent = "Try again";
+      retryBtn.textContent = "重试";
       retryBtn.disabled = aiState.busy;
       retryBtn.addEventListener("click", () => runDescribe());
 
       const discardBtn = document.createElement("button");
       discardBtn.type = "button";
       discardBtn.className = "quiet small";
-      discardBtn.textContent = "Discard";
+      discardBtn.textContent = "丢弃";
       discardBtn.addEventListener("click", () => {
         aiState.suggestion = "";
         aiState.status = "";
@@ -3130,8 +3187,8 @@ function openPerson(id) {
     aboutChildren.push(catalogRow(person));
 
     const rightSections = [
-      dialogSection("About", aboutChildren, "person"),
-      dialogSection("Voice", [voiceSection(person)], "speech"),
+      dialogSection("基本信息", aboutChildren, "person"),
+      dialogSection("音色", [voiceSection(person)], "speech"),
     ];
     if (state.refmods.installed || person.refmod) rightSections.push(dialogSection("RefMod", refmodSection(person), "layers"));
     detailsCol.append(...rightSections);
@@ -3150,17 +3207,17 @@ function mergeWithNext() {
   const next = item && followingItem(item);
   if (!item || !next || !activeTake(clipOf(next.clip))) return;
   if (next.start !== itemEnd(item)) {
-    toast("Put the two clips side by side to merge them.", true);
+    toast("将两个片段紧挨着放在时间线上，再合并。", true);
     return;
   }
   const away = Math.ceil(MERGE_FRAMES / 2);
   const rest = MERGE_FRAMES - away;
   if (speedOf(item) !== 1 || speedOf(next) !== 1) {
-    toast("Set both clips to 100% speed to merge them.", true);
+    toast("请先将两个片段都设为 100% 速度。", true);
     return;
   }
   if (item.out - item.in < HOLD + away || next.out - next.in < HOLD + rest) {
-    toast("Both clips need at least " + (HOLD + away) + " frames on the timeline to merge.", true);
+    toast("两个片段各需至少" + (HOLD + away) + "帧才能合并。", true);
     return;
   }
   const track = continuedTrack(clipOf(item.clip), item, "bridge", 0, item.out - away);
@@ -3227,7 +3284,7 @@ function closeGap() {
 function rippleDelete() {
   const item = state.project.timeline.find((i) => i.id === state.item);
   if (!item) {
-    toast("Select a clip on the timeline first.");
+    toast("请先在时间线上选中一个片段。");
     return;
   }
   checkpoint();
@@ -3290,21 +3347,26 @@ function selectClip(clipId, itemId = null) {
   showFrame();
 }
 
+function takeQualityLabel(take) {
+  if (take.quality === "final") return take.final_ranges?.length ? "部分精修" : "成片";
+  return { draft: "草稿", footage: "导入素材" }[take.quality] || take.quality || "—";
+}
+
 function clipStatus(clip) {
   const job = jobFor(clip.id);
   if (job) {
-    if (state.running !== job) return { kind: "live", text: "Queued" };
-    return { kind: "live", text: job.max ? "Rendering " + Math.round((job.progress || 0) * 100) + "%" : "Rendering" };
+    if (state.running !== job) return { kind: "live", text: "排队中" };
+    return { kind: "live", text: job.max ? "正在生成 " + Math.round((job.progress || 0) * 100) + "%" : "正在生成" };
   }
-  if (clip.error) return { kind: "danger", text: "Render failed" };
-  if (!clip.takes.length) return { kind: "muted", text: "Not rendered" };
+  if (clip.error) return { kind: "danger", text: "生成失败" };
+  if (!clip.takes.length) return { kind: "muted", text: "尚未生成" };
   const take = activeTake(clip);
-  if (clip.kind === "footage" && !take?.edit && take?.quality !== "draft" && !take?.final_ranges?.length) return { kind: "", text: "Footage" };
-  if (isStale(clip)) return { kind: "danger", text: "Source changed" };
-  const quality = take.upscaled ? "Upscaled"
-    : take.quality === "final" && take.final_ranges?.length ? "Partial final"
-    : take.quality === "final" ? "Final" : "Draft";
-  return { kind: "", text: clip.takes.length > 1 ? quality + ", take " + (clip.takes.indexOf(take) + 1) + " of " + clip.takes.length : quality };
+  if (clip.kind === "footage" && !take?.edit && take?.quality !== "draft" && !take?.final_ranges?.length) return { kind: "", text: "导入素材" };
+  if (isStale(clip)) return { kind: "danger", text: "来源已变更" };
+  const quality = take.upscaled ? "已放大"
+    : take.quality === "final" && take.final_ranges?.length ? "部分精修"
+    : take.quality === "final" ? "成片" : "草稿";
+  return { kind: "", text: clip.takes.length > 1 ? quality + " · 版本 " + (clip.takes.indexOf(take) + 1) + "/" + clip.takes.length : quality };
 }
 
 function clipSeconds(clip) {
@@ -3433,7 +3495,7 @@ function deleteBin(bin) {
   save();
   renderAll();
   const kept = freed.length === 1 ? " Its clip stays in the list." : freed.length ? " Its " + freed.length + " clips stay in the list." : "";
-  toast("Deleted " + bin.name + "." + kept, false, undoAction);
+  toast("已删除" + bin.name + "." + kept, false, undoAction);
 }
 
 function fileClip(clip, binId) {
@@ -3449,7 +3511,7 @@ function fileClip(clip, binId) {
 function deleteClip(clip) {
   if (!clip) return;
   if (jobFor(clip.id)) {
-    toast(clip.name + " is rendering. Cancel its render, then delete it.", true);
+    toast(clip.name + "正在生成。请先取消生成，再删除。", true);
     return;
   }
   checkpoint();
@@ -3462,7 +3524,7 @@ function deleteClip(clip) {
   if (!state.project.timeline.some((i) => i.id === state.item)) state.item = null;
   save();
   renderAll();
-  toast("Deleted " + clip.name + (placed ? " and took it off the timeline" : "") + ".", false, undoAction);
+  toast("已删除" + clip.name + (placed ? "并从时间线移除" : "") + ".", false, undoAction);
 }
 
 function trashButton(label, onClick) {
@@ -3623,30 +3685,30 @@ function catalogRow(person) {
     () => person.name + " now matches the catalog.");
   switch (catalogState(person)) {
     case "current":
-      return settingRow("layers", "Catalog", "Up to date", () => openCatalog(), "Open", "Open the catalog");
+      return settingRow("layers", "共享素材库", "Up to date", () => openCatalog(), "打开", "打开共享素材库");
     case "changed":
-      return settingRow("layers", "Catalog", "Changed here", save("Saved the changes to the catalog. Other projects can update " + person.name + " now."),
-        "Save", "Save these changes to the catalog, for other projects to take");
+      return settingRow("layers", "共享素材库", "Changed here", save("Saved the changes to the catalog. Other projects can update " + person.name + " now."),
+        "保存", "将这些变更保存到素材库，供其他项目使用");
     case "newer":
-      return settingRow("layers", "Catalog", castEdited(person) ? "Newer there, and changed here" : "Newer in the catalog", update, "Update",
-        castEdited(person) ? "Take the catalog's version. It replaces the changes made here; undo brings them back" : "Take the catalog's version");
+      return settingRow("layers", "共享素材库", castEdited(person) ? "Newer there, and changed here" : "Newer in the catalog", update, "更新",
+        castEdited(person) ? "使用素材库版本替换此处改动，可撤销。" : "使用素材库版本");
     case "missing":
-      return settingRow("layers", "Catalog", "Removed from it", save("Saved " + person.name + " to the catalog again."), "Save", "Save to the catalog again");
+      return settingRow("layers", "共享素材库", "Removed from it", save("Saved " + person.name + " to the catalog again."), "保存", "重新保存到素材库");
     default:
-      return settingRow("layers", "Catalog", "Not in it", save("Saved " + person.name + " to the catalog. Any project can bring them in from Cast, Add."),
-        "Save", "Save to the catalog, for any project to bring in");
+      return settingRow("layers", "共享素材库", "Not in it", save("Saved " + person.name + " to the catalog. Any project can bring them in from Cast, Add."),
+        "保存", "保存到素材库，供其他项目导入");
   }
 }
 
 // Everyone in the catalog, to bring into this project, to bring up to date everywhere, or to remove.
 function openCatalog() {
   let removing = null;
-  openPanelDialog("Cast catalog", () => {
+  openPanelDialog("共享角色库", () => {
     const rows = state.catalog || [];
     if (!rows.length) {
       const empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "No one in the catalog yet. Select a cast member, then press Save beside Catalog, and any project can bring them in.";
+      empty.textContent = "共享角色库为空。选中角色后，点击素材库旁的「保存」，即可供其他项目导入。";
       return [empty];
     }
     const grid = document.createElement("div");
@@ -3686,7 +3748,7 @@ function openCatalog() {
       const here = (state.project.cast || []).find((p) => p.catalog?.id === entry.id);
       const add = document.createElement("button");
       add.className = here ? "quiet small" : "primary small";
-      add.textContent = here ? "In this project" : "Add to project";
+      add.textContent = here ? "已加入此项目" : "加入项目";
       add.disabled = Boolean(here);
       add.addEventListener("click", async () => {
         const done = await catalogOps([{ op: "add_cast_from_catalog", catalog: entry.id }], () => entry.name + " is in the cast.");
@@ -3701,8 +3763,8 @@ function openCatalog() {
       });
       const spread = document.createElement("button");
       spread.className = "quiet small";
-      spread.textContent = "Update every project";
-      spread.title = "Bring every project's copy of " + entry.name + " up to this version. Copies changed in their project are left alone";
+      spread.textContent = "更新所有项目";
+      spread.title = "将各项目中的" + entry.name + "更新到当前版本。已在项目中单独改过的副本会保留。";
       spread.addEventListener("click", async () => {
         try {
           await flush();
@@ -3711,7 +3773,7 @@ function openCatalog() {
           renderAll();
           const n = reply.updated.length;
           const kept = reply.kept.length;
-          toast((n ? "Updated " + entry.name + " in " + n + (n === 1 ? " project." : " projects.") : "Every project already has this version of " + entry.name + ".")
+          toast((n ? "已更新" + entry.name + " in " + n + (n === 1 ? " project." : " projects.") : "所有项目都已使用当前版本 · " + entry.name + ".")
             + (kept ? " " + kept + (kept === 1 ? " copy was" : " copies were") + " changed in its project, so it was left alone." : ""));
         } catch (error) {
           toast(error.message, true);
@@ -3719,7 +3781,7 @@ function openCatalog() {
       });
       const remove = document.createElement("button");
       remove.className = removing === entry.id ? "primary danger small" : "icon delete";
-      if (removing === entry.id) remove.textContent = "Remove for good";
+      if (removing === entry.id) remove.textContent = "从共享库中移除";
       else remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.8 11.6a1.6 1.6 0 0 0 1.6 1.4h6.2a1.6 1.6 0 0 0 1.6-1.4L17.5 7"/><path d="M10.2 10.8v5.6M13.8 10.8v5.6"/></svg>';
       const removeWords = "Remove " + entry.name + " from the catalog. Projects keep their own copies";
       remove.setAttribute("aria-label", removeWords);
@@ -3735,7 +3797,7 @@ function openCatalog() {
           state.catalog = (await postJson("/cast-catalog/remove", { id: entry.id })).cast || [];
           removing = null;
           renderInspector();
-          toast("Removed " + entry.name + " from the catalog. Projects keep their own copies.");
+          toast("已移除" + entry.name + "已从素材库移除，项目各自的副本仍会保留。");
         } catch (error) {
           toast(error.message, true);
         }
@@ -3811,8 +3873,8 @@ function binGroup(bin, inside) {
   const fold = document.createElement("button");
   fold.className = "fold";
   fold.setAttribute("aria-expanded", String(open));
-  fold.setAttribute("aria-label", (open ? "Fold " : "Unfold ") + bin.name);
-  fold.title = open ? "Fold the bin" : "Unfold the bin";
+  fold.setAttribute("aria-label", (open ? "折叠" : "展开") + bin.name);
+  fold.title = open ? "折叠素材箱" : "展开素材箱";
   fold.addEventListener("click", () => toggleBin(bin.id));
   const name = document.createElement("button");
   name.className = "bin-name";
@@ -3834,7 +3896,7 @@ function binGroup(bin, inside) {
     else {
       const empty = document.createElement("p");
       empty.className = "empty";
-      empty.textContent = "Drag clips here.";
+      empty.textContent = "把片段拖到这里。";
       body.append(empty);
     }
     group.append(body);
@@ -3884,7 +3946,7 @@ function clipRow(clip) {
   thumb.className = "thumb" + (take ? "" : " none");
   if (take) {
     thumb.classList.add("source-thumb");
-    thumb.title = "Scrub the thumbnail or click to open this frame in the viewer";
+    thumb.title = "移动鼠标预览缩略图，点击可在播放器查看这一帧";
     const stamp = document.createElement("span");
     stamp.className = "skim-time";
     stamp.hidden = true;
@@ -3925,7 +3987,7 @@ function clipRow(clip) {
   if (openNotes) {
     const count = document.createElement("span");
     count.className = "notes";
-    count.textContent = openNotes === 1 ? "1 note" : openNotes + " notes";
+    count.textContent = openNotes === 1 ? "1 条批注" : openNotes + "条批注";
     meta.append(count);
   }
   text.append(title, meta);
@@ -3958,9 +4020,9 @@ function clipRow(clip) {
       const row = document.createElement("button");
       row.className = "clip-take";
       const label = document.createElement("span");
-      label.textContent = "Take " + (index + 1) + " · " + take.quality;
-      row.setAttribute("aria-label", "Append " + label.textContent + " from " + clip.name + " as a clip");
-      row.title = "Drag onto the timeline, or click to append this take as a clip";
+      label.textContent = "版本 " + (index + 1) + " · " + takeQualityLabel(take);
+      row.setAttribute("aria-label", "追加" + label.textContent + " from " + clip.name + "为片段");
+      row.title = "拖到时间线，或点击将此版本追加为独立片段";
       row.append(label, icon("plus"));
       bindTakeDrag(row, clip, take);
       row.addEventListener("click", () => {
@@ -3985,7 +4047,7 @@ function showDrop(target) {
   for (const group of list.querySelectorAll(".bin-group")) group.classList.toggle("drop", group.dataset.bin === target);
 }
 
-function field(label, value, onInput, { big = false, area = false, type = "text", placeholder = "" } = {}) {
+function field(label, value, onInput, { big = false, area = false, type = "text", placeholder = "", key = label } = {}) {
   const wrap = document.createElement("label");
   wrap.className = "field";
   const title = document.createElement("span");
@@ -3994,7 +4056,7 @@ function field(label, value, onInput, { big = false, area = false, type = "text"
   if (big) input.className = "big";
   if (!area && !big) input.type = type;
   if (placeholder) input.placeholder = placeholder;
-  input.dataset.key = label;
+  input.dataset.key = key;
   input.value = value ?? "";
   input.addEventListener("focus", () => checkpoint(), { once: true });
   input.addEventListener("input", () => {
@@ -4041,7 +4103,7 @@ for (const id of ["clips", "cast"]) {
 function setClipsView(grid) {
   $("clips").dataset.view = grid ? "grid" : "list";
   $("clipsView").setAttribute("aria-pressed", String(grid));
-  $("clipsView").title = grid ? "Switch to list view" : "Switch to grid view";
+  $("clipsView").title = grid ? "切换到列表视图" : "切换到网格视图";
 }
 
 let clipsView = "list";
@@ -4098,7 +4160,7 @@ function asProfile(row) {
   const missing = [row.unet, row.unet_text].filter((f) => f && !state.checkpoints.some((c) => sameFile(c, f)));
   return {
     id: row.id, title: row.title || fileName(row.unet), own: true, available: !missing.length, missing,
-    hint: "Your own checkpoint, on the settings of " + (base?.title || "MiniMax H3") + ".",
+    hint: "自选权重，沿用预设设置：" + (base?.title || "MiniMax H3") + ".",
   };
 }
 
@@ -4196,29 +4258,29 @@ function textEncoderControl({ showHint = false } = {}) {
   const wrap = document.createElement("label");
   wrap.className = "choice";
   const title = document.createElement("span");
-  title.textContent = "Text encoder";
+  title.textContent = "文本编码器";
   const select = document.createElement("select");
   select.dataset.key = "Text encoder";
 
   const auto = state.encoders.auto.text_encoder;
-  select.append(new Option("Automatic" + (auto ? ": " + fileName(auto) : ""), ""));
+  select.append(new Option("自动选择" + (auto ? "：" + fileName(auto) : ""), ""));
 
   if (adapters.length || currentCond) {
     const grpServer = document.createElement("optgroup");
-    grpServer.label = "Universal Conditioner (encoder server)";
-    for (const f of adapters) grpServer.append(new Option(fileName(f) + " (server · no local encoder)", "conditioner:" + f));
+    grpServer.label = "Universal Conditioner（编码服务）";
+    for (const f of adapters) grpServer.append(new Option(fileName(f) + "（使用编码服务）", "conditioner:" + f));
     if (currentCond && !adapters.some((f) => sameFile(f, currentCond))) {
-      grpServer.append(new Option(fileName(currentCond) + " (server · not installed)", "conditioner:" + currentCond));
+      grpServer.append(new Option(fileName(currentCond) + "（编码服务未安装）", "conditioner:" + currentCond));
     }
     select.append(grpServer);
   }
 
   if (localFiles.length || currentClip) {
     const grpLocal = document.createElement("optgroup");
-    grpLocal.label = "Local text encoders";
+    grpLocal.label = "本地文本编码器";
     for (const f of localFiles) grpLocal.append(new Option(fileName(f) + smallEncoderNote("clip", f), "clip:" + f));
     if (currentClip && !localFiles.some((f) => sameFile(f, currentClip))) {
-      grpLocal.append(new Option(fileName(currentClip) + " (not installed)", "clip:" + currentClip));
+      grpLocal.append(new Option(fileName(currentClip) + "（未安装）", "clip:" + currentClip));
     }
     select.append(grpLocal);
   }
@@ -4239,7 +4301,7 @@ function textEncoderControl({ showHint = false } = {}) {
     const addrWrap = document.createElement("label");
     addrWrap.className = "choice";
     const addrTitle = document.createElement("span");
-    addrTitle.textContent = "Server address";
+    addrTitle.textContent = "服务地址";
     const input = document.createElement("input");
     input.type = "text";
     input.spellcheck = false;
@@ -4260,8 +4322,8 @@ function textEncoderControl({ showHint = false } = {}) {
     addrWrap.append(addrTitle, input);
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Prompts are encoded on this server (no local text encoder is loaded, so drafts start sooner). "
-      + "Speech in Japanese is less exact than with the local 32B encoder. The address is kept on this machine for every project.";
+    hint.textContent = "提示词由该服务编码，本地无需加载文本编码器，可更快开始生成。"
+      + "日语对白的准确度低于本地 32B 编码器。此地址保存在本机，各项目共用。";
     out.push(addrWrap, hint);
   } else {
     // A 4B or 8B local encoder renders through a projection: which one, when more than one fits it.
@@ -4271,7 +4333,7 @@ function textEncoderControl({ showHint = false } = {}) {
     if (fits.length > 1 || (chosen && fits.length)) {
       const options = [["", "Automatic: " + fileName(fits[0])], ...fits.map((f) => [f, fileName(f)])];
       if (chosen && !fits.some((f) => sameFile(f, chosen))) options.push([chosen, fileName(chosen) + " (does not fit this encoder)"]);
-      out.push(choice("Projection", options, chosen, (value) => {
+      out.push(choice("投影权重", options, chosen, (value) => {
         const models = { ...(state.project.models || {}) };
         if (value) models.projection = value;
         else delete models.projection;
@@ -4282,7 +4344,7 @@ function textEncoderControl({ showHint = false } = {}) {
     if (showHint && adapters.length) {
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = "Pick a local encoder or a Universal Conditioner adapter to offload prompt encoding to a server.";
+      hint.textContent = "选择本地编码器，或用 Universal Conditioner 将提示词编码交给其他服务。";
       out.push(hint);
     }
   }
@@ -4298,8 +4360,8 @@ function encoderChoices() {
   if (vaes.length >= 2 || currentVae) {
     const autoVae = state.encoders.auto.vae;
     const options = [["", "Automatic" + (autoVae ? ": " + fileName(autoVae) : "")], ...vaes.map((f) => [f, fileName(f)])];
-    if (currentVae && !vaes.some((f) => sameFile(f, currentVae))) options.push([currentVae, fileName(currentVae) + " (not installed)"]);
-    out.push(choice("Video VAE", options, currentVae, (value) => {
+    if (currentVae && !vaes.some((f) => sameFile(f, currentVae))) options.push([currentVae, fileName(currentVae) + "（未安装）"]);
+    out.push(choice("视频 VAE", options, currentVae, (value) => {
       const models = { ...(state.project.models || {}) };
       if (value) models.vae = value;
       else delete models.vae;
@@ -4310,11 +4372,11 @@ function encoderChoices() {
   if (out.length) {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "The int8 and nvfp4 files are smaller and load faster; bf16 and fp16 are the full precision. "
+    hint.textContent = "INT8 和 NVFP4 文件更小、加载更快，BF16 和 FP16 保留完整精度。"
       + (state.encoders.text_encoders.some((f) => smallEncoderNote("clip", f))
-        ? "A 4B or 8B text encoder takes about a third of the 32B's memory, through a projection, and knows less: named people and speech in languages other than English suffer most. "
+        ? "4B 或 8B 编码器经投影使用，内存约为 32B 的三分之一，对特定人物和非英语对白的理解较弱。"
         : "")
-      + "New renders use the choice.";
+      + "后续生成将使用这一选择。";
     out.push(hint);
   }
   return out;
@@ -4387,7 +4449,7 @@ function renderModels() {
     const shown = ownProfiles().find((p) => p.id === row.id);
     const files = (current) => {
       const list = state.checkpoints.map((f) => [f, f]);
-      if (current && !state.checkpoints.some((f) => sameFile(f, current))) list.unshift([current, current + " (not installed)"]);
+      if (current && !state.checkpoints.some((f) => sameFile(f, current))) list.unshift([current, current + "（未安装）"]);
       return list;
     };
     const text = (label, value, onInput, options) => {
@@ -4407,21 +4469,21 @@ function renderModels() {
     }, { type: "number", placeholder: String(base.steps?.[quality] ?? "") });
     const pair = document.createElement("div");
     pair.className = "halves";
-    pair.append(steps("draft", "Draft steps"), steps("final", "Final steps"));
+    pair.append(steps("draft", "草稿采样步数"), steps("final", "成片采样步数"));
     const set = (key) => (value) => {
       if (value) live(row.id)[key] = value;
       else delete live(row.id)[key];
     };
-    const back = button("All models", () => openModels(null), "quiet small");
+    const back = button("所有模型", () => openModels(null), "quiet small");
     const title = document.createElement("h3");
     title.className = "model-editing";
     title.textContent = row.title || fileName(row.unet);
     const children = [
       back, title,
       text("Name", row.title || "", (v) => (live(row.id).title = v), { placeholder: fileName(row.unet) }),
-      choice("Model file", files(row.unet), row.unet, set("unet")),
-      choice("Model file for clips that are only a prompt", [["", "The same file"], ...files(row.unet_text)], row.unet_text || "", set("unet_text")),
-      choice("Settings from", state.profiles.map((p) => [p.id, p.title + ": " + modelSummary(p).split(", ").slice(1).join(", ")]), row.base || "h3", set("base")),
+      choice("模型文件", files(row.unet), row.unet, set("unet")),
+      choice("纯提示词镜头所用模型", [["", "使用同一文件"], ...files(row.unet_text)], row.unet_text || "", set("unet_text")),
+      choice("沿用的预设", state.profiles.map((p) => [p.id, p.title + ": " + modelSummary(p).split(", ").slice(1).join(", ")]), row.base || "h3", set("base")),
     ];
     if (base.lora) {
       // A family such as MiniMax H3 Turbo samples with a LoRA. A checkpoint with that built in must not get it twice.
@@ -4441,28 +4503,28 @@ function renderModels() {
       const label = document.createElement("span");
       // A family with a LoRA for each of its two files names both.
       label.textContent = base.lora_text
-        ? "Add " + base.title + "'s LoRAs, " + fileName(base.lora) + " and " + fileName(base.lora_text)
-        : "Add " + base.title + "'s LoRA, " + fileName(base.lora);
+        ? "添加" + base.title + "'s LoRAs, " + fileName(base.lora) + "和" + fileName(base.lora_text)
+        : "添加" + base.title + "'s LoRA, " + fileName(base.lora);
       keep.append(box, label);
       const why = document.createElement("p");
       why.className = "hint";
-      why.textContent = "Untick it for a checkpoint that already has its turbo built in.";
+      why.textContent = "如果模型已内置加速权重，取消勾选。";
       children.push(keep, why);
     }
-    children.push(pair, choice("Sampler", [["", "As " + base.title + ": " + (base.sampler || "")], ...state.samplers.map((n) => [n, n])], row.sampler || "", set("sampler")));
+    children.push(pair, choice("采样器", [["", "沿用 " + base.title + "：" + (base.sampler || "")], ...state.samplers.map((n) => [n, n])], row.sampler || "", set("sampler")));
     if (/hyperflow/i.test(fileName(row.unet)) || /\.gguf$/i.test(row.unet)) {
       const own = document.createElement("p");
       own.className = "hint";
-      own.textContent = "A HyperFlow file samples on its own schedule, so there is no scheduler to pick.";
+      own.textContent = "HyperFlow 使用专用采样调度，无需另外选择。";
       children.push(own);
     } else {
-      children.push(choice("Scheduler", [["", "As " + base.title + ": " + (base.scheduler || "simple")], ...state.schedulers.map((n) => [n, n])], row.scheduler || "", set("scheduler")));
+      children.push(choice("调度器", [["", "沿用 " + base.title + "：" + (base.scheduler || "simple")], ...state.schedulers.map((n) => [n, n])], row.scheduler || "", set("scheduler")));
     }
     const about = document.createElement("p");
     about.className = "hint" + (shown && !shown.available ? " bad" : "");
     about.textContent = shown && !shown.available
-      ? "Not installed. Needs " + shown.missing.join(" and ") + " in models/diffusion_models."
-      : "Renders with: " + modelSummary(row) + ". Empty steps follow " + base.title + ", and so does the way finals are refined.";
+      ? "尚未安装，需要" + shown.missing.join(" and ") + "放入 models/diffusion_models。"
+      : "生成设置：" + modelSummary(row) + ". Empty steps follow " + base.title + "，成片精修也沿用该预设。";
     children.push(about);
     body.replaceChildren(...children);
 
@@ -4477,12 +4539,12 @@ function renderModels() {
       renderModels();
     }, "quiet");
     keep.disabled = Boolean(same);
-    keep.title = "A preset is offered in every project";
+    keep.title = "此预设可供所有项目使用";
     const go = button(inUse ? "The project renders with it" : "Render the project with it", () => use(row.id), "primary");
     go.disabled = inUse || (shown && !shown.available);
     const spacer = document.createElement("span");
     spacer.className = "spacer";
-    foot.replaceChildren(trashButton("Remove " + (row.title || fileName(row.unet)) + " from this project", () => {
+    foot.replaceChildren(trashButton("移除" + (row.title || fileName(row.unet)) + "（仅此项目）", () => {
       checkpoint();
       state.project.checkpoints = state.project.checkpoints.filter((r) => !r || r.id !== row.id);
       // What rendered on it goes back to the first model installed, as the server would pick.
@@ -4512,7 +4574,7 @@ function renderModels() {
     if (row.id === current) {
       const badge = document.createElement("span");
       badge.className = "model-badge";
-      badge.textContent = "In use";
+      badge.textContent = "正在使用";
       side.append(badge);
     }
     side.append(...actions);
@@ -4536,23 +4598,23 @@ function renderModels() {
   };
   const builtIn = state.profiles.map((p) => line(p,
     p.available ? { text: modelSummary(p) } : { bad: true, text: "Not installed. Needs " + p.missing.join(" and ") + "." },
-    p.available && p.id !== current ? [button("Use", () => use(p.id))] : []));
+    p.available && p.id !== current ? [button("使用", () => use(p.id))] : []));
   const mine = rows.map((row) => {
     const shown = ownProfiles().find((p) => p.id === row.id);
     const ok = !shown || shown.available;
     return line(row, ok ? { text: modelSummary(row) } : { bad: true, text: "Not installed. Needs " + shown.missing.join(" and ") + "." }, [
-      ...(ok && row.id !== current ? [button("Use", () => use(row.id))] : []),
-      button("Edit", () => openModels(row.id)),
+      ...(ok && row.id !== current ? [button("使用", () => use(row.id))] : []),
+      button("编辑", () => openModels(row.id)),
     ]);
   });
   const spare = sparePresets().map((row) => line(row, { text: modelSummary(row) }, [
-    button("Add to project", () => {
+    button("添加到项目", () => {
       checkpoint();
       adoptPreset(row.id);
       save();
       redraw();
     }),
-    trashButton("Delete the preset " + (row.title || fileName(row.unet)), async () => {
+    trashButton("删除预设" + (row.title || fileName(row.unet)), async () => {
       await savePresets(state.presets.filter((r) => r.id !== row.id), "Deleted the preset. Projects that use it keep their copy.");
       renderModels();
     }),
@@ -4570,8 +4632,8 @@ function renderModels() {
   }
   body.replaceChildren(...groups);
 
-  const add = button("Add a checkpoint", async () => {
-    const file = await pickFile2("Add a checkpoint", state.checkpoints, "From models/diffusion_models. Pick a MiniMax H3 checkpoint, such as a community fine-tune.");
+  const add = button("添加模型", async () => {
+    const file = await pickFile2("添加模型", state.checkpoints, "从 models/diffusion_models 选择 MiniMax H3 权重，可选社区微调模型。");
     if (!file) return;
     checkpoint();
     const id = "m" + crypto.randomUUID().replaceAll("-", "").slice(0, 8);
@@ -4582,7 +4644,7 @@ function renderModels() {
   }, "quiet");
   const note = document.createElement("span");
   note.className = "model-note";
-  note.textContent = "Any MiniMax H3 checkpoint works: add its file, then set what it renders with.";
+  note.textContent = "加入 MiniMax H3 权重，然后设置采样参数。";
   foot.replaceChildren(add, note);
 }
 
@@ -4591,7 +4653,7 @@ function clipModel(clip) {
   const wrap = document.createElement("label");
   wrap.className = "choice";
   const title = document.createElement("span");
-  title.textContent = "Model";
+  title.textContent = "模型";
   const select = document.createElement("select");
   select.dataset.key = "Clip model";
   const own = profileOf(clip.profile);
@@ -4599,14 +4661,14 @@ function clipModel(clip) {
   usual.value = "";
   const fast = clip.sprite && !state.project.models?.unet
     && state.profiles.find(p => p.available && ["hyperflow", "h3_turbo"].includes(p.id));
-  usual.textContent = fast ? "Sprite Draft default · " + fast.title
-    : "The project's model" + (projectProfile() ? ": " + projectProfile().title : "");
+  usual.textContent = fast ? "精灵动画草稿默认 · " + fast.title
+    : "使用项目模型" + (projectProfile() ? ": " + projectProfile().title : "");
   usual.selected = !own;
   select.append(usual);
   for (const profile of menuProfiles()) {
     const option = document.createElement("option");
     option.value = profile.id;
-    option.textContent = profile.available ? profile.title : profile.title + " (not installed)";
+    option.textContent = profile.available ? profile.title : profile.title + "（未安装）";
     option.disabled = !profile.available && profile.id !== own?.id;
     option.selected = profile.id === own?.id;
     select.append(option);
@@ -4615,9 +4677,9 @@ function clipModel(clip) {
   hint.className = "hint";
   const describe = () => {
     const picked = profileOf(select.value);
-    if (!picked) hint.textContent = "Pick another model to render only this clip with it. Takes keep the model that made them.";
-    else if (!picked.available) hint.textContent = "Not installed. Needs " + picked.missing.join(" and ") + ".";
-    else hint.textContent = picked.hint + " The next render of this clip uses it. Switching between models loads the new one first, which takes a while.";
+    if (!picked) hint.textContent = "可为此镜头单独选择模型，已有版本会保留各自的生成模型。";
+    else if (!picked.available) hint.textContent = "尚未安装，需要" + picked.missing.join("、") + ".";
+    else hint.textContent = picked.hint + "此镜头下次生成时生效。切换模型时需先加载新权重，可能会多等一会儿。";
   };
   describe();
   select.addEventListener("change", () => {
@@ -4642,12 +4704,12 @@ function strengthSlider(key, label, value, [min, max], usual, onChange) {
   range.type = "range";
   range.dataset.key = key;
   range.setAttribute("aria-label", label);
-  range.title = "Double-click for " + usual.toFixed(2);
+  range.title = "双击设为" + usual.toFixed(2);
   const amount = document.createElement("input");
   amount.type = "number";
   amount.className = "amount";
   amount.dataset.key = key + " amount";
-  amount.setAttribute("aria-label", label + ", as a number");
+  amount.setAttribute("aria-label", label + "（输入数值）");
   for (const input of [range, amount]) {
     input.min = min;
     input.max = max;
@@ -4694,7 +4756,7 @@ function startControl(id, name, value, onChange) {
   const chips = document.createElement("div");
   chips.className = "start-chips";
   chips.setAttribute("role", "group");
-  chips.setAttribute("aria-label", "When " + name + " joins the render");
+  chips.setAttribute("aria-label", "设置" + name + "加入采样的时机");
   const bar = document.createElement("div");
   bar.className = "strength start-bar";
   const range = document.createElement("input");
@@ -4703,8 +4765,8 @@ function startControl(id, name, value, onChange) {
   range.max = 1;
   range.step = 0.01;
   range.dataset.key = "LoRA " + id + " start";
-  range.setAttribute("aria-label", name + " joins the render this far in");
-  range.title = "Drag right to let the model set the framing before the LoRA joins. Double-click for at once";
+  range.setAttribute("aria-label", name + "在此采样进度加入");
+  range.title = "向右拖动会推迟 LoRA 生效，先让底模确定构图。双击可设为立即生效。";
   const amount = document.createElement("input");
   amount.type = "number";
   amount.className = "amount";
@@ -4712,15 +4774,15 @@ function startControl(id, name, value, onChange) {
   amount.max = 1;
   amount.step = 0.05;
   amount.dataset.key = "LoRA " + id + " start amount";
-  amount.setAttribute("aria-label", name + " start, 1 for at once, lower for later");
+  amount.setAttribute("aria-label", name + "起点：1 为立即，数值越低越晚生效");
   for (const input of [range, amount]) input.addEventListener("focus", () => checkpoint(), { once: true });
   bar.append(range, amount);
   const ends = document.createElement("div");
   ends.className = "start-ends";
   const first = document.createElement("span");
-  first.textContent = "First step";
+  first.textContent = "第一步";
   const last = document.createElement("span");
-  last.textContent = "Last step";
+  last.textContent = "最后一步";
   ends.append(first, last);
   const say = document.createElement("p");
   say.className = "start-say";
@@ -4744,10 +4806,10 @@ function startControl(id, name, value, onChange) {
     range.style.setProperty("--from", String(sigmaToProgress(v)));
     range.style.setProperty("--to", "1");
     for (const [start, chip] of buttons) chip.setAttribute("aria-pressed", String(Math.abs(start - v) < 0.001));
-    say.textContent = v >= 1 ? "Works on every step, from the first."
-      : v >= 0.88 ? "The model sets the framing and pose alone, then the LoRA joins."
-        : v >= 0.55 ? "Joins only for the last steps: a light touch on fine detail."
-          : "Joins at the very end, so it does almost nothing.";
+    say.textContent = v >= 1 ? "从第一步起全程生效。"
+      : v >= 0.88 ? "底模先确定构图和姿势，然后应用 LoRA。"
+        : v >= 0.55 ? "仅在最后几步生效，轻微影响细节。"
+          : "只在采样末尾生效，影响很小。";
   };
   const set = (raw, from) => {
     const v = Math.round(Math.min(1, Math.max(0, Number(raw) || 0)) * 100) / 100;
@@ -4781,7 +4843,7 @@ function pickFile2(title, files, hint, favoritesKey = null, show = null) {
   const nameOf = show?.name || loraName;
   const whereOf = show?.where || ((file) => file.replaceAll("\\", "/").split("/").slice(0, -1).join("/"));
   const textOf = show?.text || ((file) => file);
-  search.placeholder = "Search " + files.length + " " + (files.length === 1 ? show?.noun?.[0] || "file" : show?.noun?.[1] || "files");
+  search.placeholder = "搜索" + files.length + " " + (files.length === 1 ? show?.noun?.[0] || "文件" : show?.noun?.[1] || "文件");
   let active = 0;
   let shown = [];
   return new Promise((resolve) => {
@@ -4808,7 +4870,7 @@ function pickFile2(title, files, hint, favoritesKey = null, show = null) {
       if (!shown.length) {
         const none = document.createElement("p");
         none.className = "empty";
-        none.textContent = "Nothing matches. Try fewer letters.";
+        none.textContent = "没有匹配项。请缩短搜索词。";
         list.replaceChildren(none);
         return;
       }
@@ -4834,8 +4896,8 @@ function pickFile2(title, files, hint, favoritesKey = null, show = null) {
         const star = document.createElement("button");
         star.className = "picker-star";
         star.setAttribute("aria-pressed", String(stars.has(file)));
-        star.setAttribute("aria-label", (stars.has(file) ? "Remove " : "Add ") + nameOf(file) + (stars.has(file) ? " from" : " to") + " favorites");
-        star.title = stars.has(file) ? "A favorite. Click to remove it" : "Make it a favorite, so it lists first";
+        star.setAttribute("aria-label", (stars.has(file) ? "移除" : "添加") + nameOf(file) + (stars.has(file) ? " from" : " to") + "收藏");
+        star.title = stars.has(file) ? "已收藏，点击取消" : "添加收藏并置顶";
         star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.2-4.6-2.5-4.6 2.5.9-5.2-3.8-3.6 5.2-.8z"/></svg>';
         star.addEventListener("click", () => {
           if (stars.has(file)) stars.delete(file);
@@ -4916,28 +4978,28 @@ function loraSection(clip = null) {
       else state.project.realism = 0;
     }));
     const label = document.createElement("span");
-    label.textContent = "Realism Slider";
+    label.textContent = "写实度";
     name.append(box, label);
     const note = document.createElement("span");
     note.className = "lora-note";
-    note.textContent = on ? "Finals only" : "Off";
+    note.textContent = on ? "仅成片" : "关闭";
     // Extensions, bridges and merges run half of it: the frames they carry on already have it.
-    note.title = "On finals. Extensions, bridges and merges run it at half this strength: they hold frames that already went through it, and at full strength a chain of them grows harsher with each one.";
+    note.title = "应用于成片。续拍、桥接和合并使用一半强度，因为继承的帧已处理过，反复全量处理会累积过强的效果。";
     const reset = document.createElement("button");
     reset.className = "quiet small";
-    reset.textContent = "Reset";
-    reset.title = "Back to " + usual.toFixed(2);
+    reset.textContent = "重置";
+    reset.title = "恢复为" + usual.toFixed(2);
     reset.hidden = !on || typeof state.project.realism !== "number" || state.project.realism === usual;
     reset.addEventListener("click", () => change(() => delete state.project.realism));
     head.append(name, note, reset);
-    row.append(head, strengthSlider("Realism", "Realism Slider strength on finals", state.project.realism ?? usual, limits.range, usual, (v) => {
+    row.append(head, strengthSlider("Realism", "成片写实强度", state.project.realism ?? usual, limits.range, usual, (v) => {
       if (v === usual) delete state.project.realism;
       else state.project.realism = v;
       reset.hidden = v === usual || v === 0;
       // Dragging it to zero switches it off, and dragging it up switches it on again.
       box.checked = v !== 0;
       row.classList.toggle("off", v === 0);
-      note.textContent = v === 0 ? "Off" : "Finals only";
+      note.textContent = v === 0 ? "关闭" : "仅成片";
     }));
     list.append(row);
   }
@@ -4965,8 +5027,8 @@ function loraSection(clip = null) {
     if (!found) {
       const note = document.createElement("span");
       note.className = "lora-note missing";
-      note.textContent = "Not installed";
-      note.title = "Renders leave it out until " + entry.file + " is in models/loras.";
+      note.textContent = "尚未安装";
+      note.title = "生成时会跳过此项，直到" + entry.file + "位于 models/loras。";
       head.append(note);
     }
     // When it joins: on every step, or only after the first ones have set the composition.
@@ -4980,7 +5042,7 @@ function loraSection(clip = null) {
     const whenText = document.createElement("span");
     whenText.textContent = startWords(start);
     when.append(whenText, icon("chevron"));
-    when.title = (timed ? "Hide" : "Set") + " when the LoRA joins the render: at once, on every step, or later, once the first steps have set the framing";
+    when.title = (timed ? "隐藏" : "设置") + "LoRA 生效时机：可从第一步起全程使用，也可等构图稳定后再加入";
     when.setAttribute("aria-expanded", String(timed));
     when.addEventListener("click", () => {
       if (loraTiming.has(entry.id)) loraTiming.delete(entry.id);
@@ -4988,12 +5050,12 @@ function loraSection(clip = null) {
       renderInspector();
     });
     head.append(when);
-    head.append(trashButton("Remove " + loraName(entry.file), () => change(() => {
+    head.append(trashButton("移除" + loraName(entry.file), () => change(() => {
       owner().loras = owner().loras.filter((r) => r !== live());
       if (clip && !owner().loras.length) delete owner().loras;
     })));
     const strength = typeof entry.strength === "number" ? entry.strength : 1;
-    row.append(head, strengthSlider("LoRA " + entry.id, loraName(entry.file) + " strength", strength, limits.lora_range, 1, (v) => (live().strength = v)));
+    row.append(head, strengthSlider("LoRA " + entry.id, loraName(entry.file) + "强度", strength, limits.lora_range, 1, (v) => (live().strength = v)));
     if (timed) {
       row.append(startControl(entry.id, loraName(entry.file), start, (v) => {
         if (v < 1) live().start_sigma = v;
@@ -5008,16 +5070,16 @@ function loraSection(clip = null) {
   if (rows.length >= limits.limit) {
     const full = document.createElement("p");
     full.className = "hint";
-    full.textContent = (clip ? "A clip" : "A project") + " takes up to " + limits.limit + " LoRAs. Remove one to add another.";
+    full.textContent = (clip ? "一个镜头" : "一个项目") + "最多可用" + limits.limit + "个 LoRA。请先移除一个再添加。";
     children.push(full);
   } else if (free.length) {
     const add = document.createElement("button");
     add.className = "quiet wide";
-    add.textContent = "Add a LoRA";
+    add.textContent = "添加 LoRA";
     add.dataset.key = clip ? "Add a LoRA to this clip" : "Add a LoRA";
     add.addEventListener("click", async () => {
-      const file = await pickFile2(clip ? "Add a LoRA to " + clip.name : "Add a LoRA", free,
-        "From models/loras. Only LoRAs trained on MiniMax H3 have an effect. Star the ones you use, and they list first.", "h3take.loraFavorites");
+      const file = await pickFile2(clip ? "添加 LoRA 到" + clip.name : "添加 LoRA", free,
+        "从 models/loras 选择。仅 MiniMax H3 LoRA 会生效，收藏的文件优先显示。", "h3take.loraFavorites");
       if (!file) return;
       change(() => {
         owner().loras = [...(owner().loras || []), { id: "l" + crypto.randomUUID().replaceAll("-", "").slice(0, 8), file, strength: 1, on: true }];
@@ -5027,10 +5089,10 @@ function loraSection(clip = null) {
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  if (clip) hint.textContent = "Only this clip samples with these, after the project's. Add one the project also has to give it another strength here, or untick it to leave it out of this clip.";
+  if (clip) hint.textContent = "这些 LoRA 只应用于当前镜头，在项目 LoRA 之后加载。可为同一个 LoRA 单独设置当前镜头的强度，也可取消勾选让此镜头跳过它。";
   else hint.textContent = state.loras.length
-    ? "Every new render samples with these, drafts and finals alike. They only work if they were trained on MiniMax H3."
-    : "Put LoRAs trained on MiniMax H3 in models/loras, then reload this page to add them here.";
+    ? "新生成的草稿和成片都会使用这些 LoRA，限 MiniMax H3 训练的权重。"
+    : "将 MiniMax H3 LoRA 放入 models/loras，重新加载页面后即可添加。";
   children.push(hint);
   return clip ? children : section("LoRAs", children, "layers");
 }
@@ -5069,7 +5131,7 @@ function patchControl(entry, control, write) {
     for (const text of lost ? [String(value), ...options] : options) {
       const option = document.createElement("option");
       option.value = text;
-      option.textContent = lost && text === String(value) ? text + " (not on offer)" : text;
+      option.textContent = lost && text === String(value) ? text + "（不可用）" : text;
       option.selected = text === String(value);
       input.append(option);
     }
@@ -5178,8 +5240,8 @@ function patchSection() {
     if (!known) {
       const note = document.createElement("span");
       note.className = "lora-note missing";
-      note.textContent = "Not installed";
-      note.title = "Renders leave it out until the pack with the node " + entry.node + " is installed in this ComfyUI.";
+      note.textContent = "尚未安装";
+      note.title = "生成会先跳过它，直到包含该节点的插件已安装：" + entry.node + "。";
       head.append(note);
     }
     // The order matters to some patches: each one gets the model as the one above left it.
@@ -5196,14 +5258,14 @@ function patchSection() {
       const same = mine(by < 0 ? "up" : "down");
       (same && !same.disabled ? same : mine(by < 0 ? "down" : "up"))?.focus();
     };
-    const up = iconButton("up", "Move " + title + " up", () => move(-1));
+    const up = iconButton("up", "移动" + title + "向上", () => move(-1));
     up.dataset.key = "Patch " + entry.id + " up";
     up.disabled = index === 0;
-    const down = iconButton("chevron", "Move " + title + " down", () => move(1));
+    const down = iconButton("chevron", "移动" + title + "向下", () => move(1));
     down.dataset.key = "Patch " + entry.id + " down";
     down.disabled = index === rows.length - 1;
     if (rows.length > 1) head.append(up, down);
-    head.append(trashButton("Remove " + title, () => change(() => {
+    head.append(trashButton("移除" + title, () => change(() => {
       state.project.patches = state.project.patches.filter((r) => r !== live());
       if (!state.project.patches.length) delete state.project.patches;
     })));
@@ -5221,10 +5283,10 @@ function patchSection() {
         const lost = document.createElement("div");
         lost.className = "patch-lost";
         const words = document.createElement("span");
-        words.textContent = "The node no longer takes " + stale.join(", ") + ". Renders are refused until " + (stale.length === 1 ? "it is" : "they are") + " dropped.";
+        words.textContent = "该节点已不再接收" + stale.join(", ") + ". Renders are refused until " + (stale.length === 1 ? "it is" : "they are") + "，已移除。";
         const drop = document.createElement("button");
         drop.className = "quiet small";
-        drop.textContent = "Drop";
+        drop.textContent = "移除";
         drop.dataset.key = "Patch " + entry.id + " drop";
         drop.addEventListener("click", () => change(() => {
           for (const n of stale) delete live().inputs[n];
@@ -5241,7 +5303,7 @@ function patchSection() {
         const says = document.createElement("span");
         says.textContent = patchSummary(entry, known);
         fold.append(says, icon("chevron"));
-        fold.title = (open ? "Hide" : "Show") + " the settings of " + title;
+        fold.title = (open ? "隐藏" : "显示") + "的设置 · " + title;
         fold.setAttribute("aria-expanded", String(open));
         fold.addEventListener("click", () => {
           const focus = rememberFocus();
@@ -5257,8 +5319,8 @@ function patchSection() {
         if (changed) {
           const reset = document.createElement("button");
           reset.className = "quiet small";
-          reset.textContent = "Reset";
-          reset.title = "Back to the node's own defaults";
+          reset.textContent = "重置";
+          reset.title = "恢复节点默认设置";
           reset.dataset.key = "Patch " + entry.id + " reset";
           reset.addEventListener("click", () => change(() => {
             // The row stays folded or open as it is: with nothing set, the usual is the other way round.
@@ -5300,16 +5362,16 @@ function patchSection() {
   if (rows.length >= PATCH_LIMIT) {
     const full = document.createElement("p");
     full.className = "hint";
-    full.textContent = "A project takes up to " + PATCH_LIMIT + " model patches. Remove one to add another.";
+    full.textContent = "一个项目最多使用" + PATCH_LIMIT + "个模型补丁。请先移除一个再添加。";
     children.push(full);
   } else if (state.patches.length) {
     const add = document.createElement("button");
     add.className = "quiet wide";
-    add.textContent = "Add a patch";
+    add.textContent = "添加补丁";
     add.dataset.key = "Add a patch";
     add.addEventListener("click", async () => {
-      const node = await pickFile2("Add a model patch", state.patches.map((p) => p.node),
-        "Nodes of the installed packs that take the model and plain values, and return the model. The ones for MiniMax H3 or attention list first. Star the ones you use.",
+      const node = await pickFile2("添加模型补丁", state.patches.map((p) => p.node),
+        "从已安装的插件中选择接收模型和普通参数、且返回模型的节点。MiniMax H3 和注意力相关节点优先显示，常用节点可收藏。",
         "h3take.patchFavorites", {
           name: (id) => patchOf(id)?.title || id,
           where: (id) => patchOf(id)?.pack || "",
@@ -5327,17 +5389,17 @@ function patchSection() {
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Every new render puts these on the model, in this order, after the LoRAs. The editor cannot tell whether a patch helps or harms: render a clip with it and without, and compare the time and the picture.";
+  hint.textContent = "后续生成会在 LoRA 后按此顺序应用模型补丁。可分别在开启和关闭补丁时生成同一镜头，对比耗时与画面。";
   children.push(hint);
   const active = rows.filter((r) => r.on !== false && patchOf(r.node)).length;
-  return disclosure("Model patches", rows.length > 0, rows.length ? active + " on" : "", children, "patch");
+  return disclosure("模型补丁", rows.length > 0, rows.length ? active + "已启用" : "", children, "patch");
 }
 
 const HYBRID_RECIPES = [
-  { id: "light", title: "Light identity", meta: "45–49 · AdaLN", blocks: "45-49", scope: "adaln", about: "Keeps FL2VA visual sharpness while pulling late-block reference conditioning from REF2VA." },
-  { id: "balanced", title: "Balanced", meta: "35–49 · AdaLN", blocks: "35-49", scope: "adaln", about: "Stronger reference adherence across the last 15 blocks' AdaLN layers." },
-  { id: "strong", title: "Strong identity", meta: "25–49 · AdaLN", blocks: "25-49", scope: "adaln", about: "Second-half AdaLN swap for tougher face and subject preservation." },
-  { id: "full_late", title: "Full late blocks", meta: "45–49 · All", blocks: "45-49", scope: "all", about: "Swaps attention, MLP, and AdaLN weights in the final 5 blocks." },
+  { id: "light", title: "轻度保留身份", meta: "45–49 · AdaLN", blocks: "45-49", scope: "adaln", about: "Keeps FL2VA visual sharpness while pulling late-block reference conditioning from REF2VA." },
+  { id: "balanced", title: "均衡", meta: "35–49 · AdaLN", blocks: "35-49", scope: "adaln", about: "Stronger reference adherence across the last 15 blocks' AdaLN layers." },
+  { id: "strong", title: "强化身份", meta: "25–49 · AdaLN", blocks: "25-49", scope: "adaln", about: "Second-half AdaLN swap for tougher face and subject preservation." },
+  { id: "full_late", title: "完整替换后段模型块", meta: "45–49 · All", blocks: "45-49", scope: "all", about: "Swaps attention, MLP, and AdaLN weights in the final 5 blocks." },
 ];
 const hybridCheckCache = new Map();
 
@@ -5404,7 +5466,7 @@ function hybridSection() {
     checkpoint();
     const next = { ...hyb, ...patch };
     if (next.on && (!next.base || !next.overlay || next.base === next.overlay)) {
-      toast("Pick two different .safetensors models for base and overlay.", true);
+      toast("请为底模和叠加模型分别选择不同的 .safetensors 文件。", true);
       return;
     }
     state.project.hybrid = next;
@@ -5435,7 +5497,7 @@ function hybridSection() {
     span.textContent = labelText;
     const select = document.createElement("select");
     if (value && !safetensors.some((f) => sameFile(f, value))) {
-      select.append(new Option(value + " (not installed)", value));
+      select.append(new Option(value + "（未安装）", value));
     }
     if (h3Models.length) {
       const grpH3 = document.createElement("optgroup");
@@ -5444,7 +5506,7 @@ function hybridSection() {
       select.append(grpH3);
       if (otherModels.length) {
         const grpOther = document.createElement("optgroup");
-        grpOther.label = "Other diffusion models";
+        grpOther.label = "其他扩散模型";
         for (const f of otherModels) grpOther.append(new Option(f, f));
         select.append(grpOther);
       }
@@ -5467,7 +5529,7 @@ function hybridSection() {
   recipeWrap.className = "hybrid-group";
   const recipeLabel = document.createElement("span");
   recipeLabel.className = "hybrid-label";
-  recipeLabel.textContent = "Preset";
+  recipeLabel.textContent = "预设";
   const recipeGrid = document.createElement("div");
   recipeGrid.className = "hybrid-recipes";
   const activeSet = parseBlockSpec(hyb.blocks);
@@ -5501,12 +5563,12 @@ function hybridSection() {
   legend.innerHTML = '<span><i class="hybrid-dot base"></i>Base</span><span><i class="hybrid-dot swap"></i>Overlay</span>';
   const countEl = document.createElement("span");
   countEl.className = "hybrid-map-count";
-  countEl.textContent = `${activeSet.size} / 50 blocks`;
+  countEl.textContent = `${activeSet.size} / 50 个块`;
   mapHead.append(legend, countEl);
 
   const mapEl = document.createElement("div");
   mapEl.className = "hybrid-map";
-  mapEl.title = "Click or drag across blocks 0–49 to toggle which blocks come from the overlay model";
+  mapEl.title = "点击或拖过 0–49 号块，切换该块是否来自叠加模型";
   let dragMode = null;
   const draftSet = new Set(activeSet);
   const cells = [];
@@ -5514,13 +5576,13 @@ function hybridSection() {
     const cell = document.createElement("div");
     cell.className = "hybrid-cell" + (draftSet.has(i) ? " on" : "");
     cell.dataset.block = String(i);
-    cell.title = `Block ${i} (${draftSet.has(i) ? "overlay" : "base"})`;
+    cell.title = `模型块 ${i} (${draftSet.has(i) ? "overlay" : "base"})`;
     const applyCell = (mode) => {
       if (mode) draftSet.add(i);
       else draftSet.delete(i);
       cell.classList.toggle("on", mode);
-      cell.title = `Block ${i} (${mode ? "overlay" : "base"})`;
-      countEl.textContent = `${draftSet.size} / 50 blocks`;
+      cell.title = `模型块 ${i} (${mode ? "overlay" : "base"})`;
+      countEl.textContent = `${draftSet.size} / 50 个块`;
     };
     cell.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -5537,7 +5599,7 @@ function hybridSection() {
     if (dragMode === null) return;
     dragMode = null;
     if (!draftSet.size) {
-      toast("Select at least one block to swap (or uncheck the toggle above to disable).", true);
+      toast("请至少选择一个需要替换的模型块，或关闭上方开关。", true);
       renderInspector();
       return;
     }
@@ -5564,7 +5626,7 @@ function hybridSection() {
   const blocksField = document.createElement("label");
   blocksField.className = "field";
   const blocksLabel = document.createElement("span");
-  blocksLabel.textContent = "Block range";
+  blocksLabel.textContent = "模型块范围";
   const blocksInput = document.createElement("input");
   blocksInput.type = "text";
   blocksInput.value = hyb.blocks;
@@ -5579,7 +5641,7 @@ function hybridSection() {
   const scopeField = document.createElement("label");
   scopeField.className = "choice";
   const scopeLabel = document.createElement("span");
-  scopeLabel.textContent = "Tensor scope";
+  scopeLabel.textContent = "张量范围";
   const scopeSelect = document.createElement("select");
   [
     ["adaln", "AdaLN (adaln)"],
@@ -5603,21 +5665,21 @@ function hybridSection() {
   const showStatus = (res) => {
     if (!res) {
       statusEl.className = "hybrid-status";
-      statusEl.textContent = "Checking safetensors headers…";
+      statusEl.textContent = "正在检查 safetensors 文件头…";
       return;
     }
     if (res.ok) {
       const totalBlocks = res.base_blocks || 50;
       cells.forEach((cell, idx) => cell.classList.toggle("out", idx >= totalBlocks));
       const matchedCount = [...draftSet].filter((idx) => idx < totalBlocks).length;
-      countEl.textContent = `${matchedCount} / ${totalBlocks} blocks`;
+      countEl.textContent = `${matchedCount} / ${totalBlocks}个块`;
       statusEl.className = "hybrid-status ok";
-      statusEl.textContent = `Ready · ${res.swaps} tensors (${res.families} families across ${res.blocks_count} blocks: ${res.blocks})`
-        + (res.skipped_count ? ` · ${res.skipped_count} incompatible skipped` : "");
+      statusEl.textContent = `已就绪 · ${res.swaps}个张量（${res.families}类，分布在${res.blocks_count}个块：${res.blocks})`
+        + (res.skipped_count ? ` · ${res.skipped_count}项不兼容，已跳过` : "");
     } else {
       cells.forEach((cell) => cell.classList.remove("out"));
       statusEl.className = "hybrid-status err";
-      statusEl.textContent = res.error || "Incompatible checkpoints";
+      statusEl.textContent = res.error || "模型权重不兼容";
     }
   };
   if (hyb.base && hyb.overlay) {
@@ -5644,9 +5706,9 @@ function hybridSection() {
   const modeField = document.createElement("label");
   modeField.className = "choice";
   const modeLabel = document.createElement("span");
-  modeLabel.textContent = "Conditioning";
+  modeLabel.textContent = "条件输入";
   const modeSelect = document.createElement("select");
-  [["ref2va", "ref2va (references)"], ["fl2va", "fl2va (prompt only)"]].forEach(([val, text]) => modeSelect.append(new Option(text, val)));
+  [["ref2va", "ref2va（多参考）"], ["fl2va", "fl2va（纯提示词）"]].forEach(([val, text]) => modeSelect.append(new Option(text, val)));
   modeSelect.value = hyb.checkpoint;
   modeSelect.addEventListener("change", () => commit({ checkpoint: modeSelect.value }));
   modeField.append(modeLabel, modeSelect);
@@ -5654,10 +5716,10 @@ function hybridSection() {
   const dtypeField = document.createElement("label");
   dtypeField.className = "choice";
   const dtypeLabel = document.createElement("span");
-  dtypeLabel.textContent = "Weight dtype";
+  dtypeLabel.textContent = "权重数据类型";
   const dtypeSelect = document.createElement("select");
   [
-    ["default", "default"],
+    ["default", "默认"],
     ["fp8_e4m3fn", "fp8_e4m3fn"],
     ["fp8_e4m3fn_fast", "fp8_e4m3fn_fast"],
     ["fp8_e5m2", "fp8_e5m2"],
@@ -5673,19 +5735,19 @@ function hybridSection() {
 
   const hint = document.createElement("p");
   hint.className = "hint hybrid-hint";
-  hint.textContent = "Overlays selected block tensor families from the overlay file onto the base on load, keeping quantization scales intact. No merged file is written to disk.";
+  hint.textContent = "载入时，用叠加文件中选定块的张量替换底模，保留量化缩放系数。合并仅在内存中进行。";
   wrap.append(hint);
 
-  const badge = hyb.on ? "on · " + hyb.blocks + " (" + hyb.scope + ")" : "";
-  return disclosure("Hybrid block swap", hyb.on, badge, [wrap], "hybrid");
+  const badge = hyb.on ? "已开启 · " + hyb.blocks + " (" + hyb.scope + ")" : "";
+  return disclosure("混合模型块替换", hyb.on, badge, [wrap], "hybrid");
 }
 
 function formatOptions(select, current) {
-  const labels = { "16:9": "Wide, 16:9", "9:16": "Vertical, 9:16", "1:1": "Square, 1:1" };
+  const labels = { "16:9": "横屏 16:9", "9:16": "竖屏 9:16", "1:1": "方形 1:1" };
   const presets = [...(state.formatPresets || Object.keys(labels))];
   if (!presets.includes(current)) presets.push(current);
   select.replaceChildren(...presets.map((format) => new Option(labels[format] || format, format)),
-    new Option("Custom ratio…", "custom"));
+    new Option("自定义画幅…", "custom"));
   select.value = current;
 }
 
@@ -5712,7 +5774,7 @@ function renderScene(panel, selected = false) {
   const head = document.createElement("div");
   head.className = "inspector-head";
   const title = document.createElement("h2");
-  title.textContent = "Project";
+  title.textContent = "项目";
   // What the project holds, in one line at the top, where it used to be a section at the bottom.
   const rendered = state.project.clips.filter((c) => c.takes.length).length;
   const clips = state.project.clips.length;
@@ -5721,18 +5783,18 @@ function renderScene(panel, selected = false) {
   line.className = "status";
   line.textContent = [
     timecode(sceneEnd()),
-    clips === 1 ? "1 clip" : clips + " clips",
-    clips ? rendered + " of " + clips + " rendered" : "",
-    cast ? (cast === 1 ? "1 in the cast" : cast + " in the cast") : "",
+    clips + " 个镜头",
+    clips ? "已生成 " + rendered + "/" + clips : "",
+    cast ? cast + " 个角色" : "",
   ].filter(Boolean).join(", ");
   const about = document.createElement("p");
   about.className = "status";
-  about.textContent = selected ? "Settings for every clip in this project." : "Select a clip to edit it. Press ? for shortcuts.";
+  about.textContent = selected ? "设置应用于此项目的所有镜头。" : "选中镜头即可编辑。按 ? 查看快捷键。";
   head.append(title, line, about);
   const shape = document.createElement("label");
   shape.className = "choice";
   const shapeTitle = document.createElement("span");
-  shapeTitle.textContent = "Format";
+  shapeTitle.textContent = "画幅";
   const shapes = document.createElement("select");
   shapes.dataset.key = "Format";
   formatOptions(shapes, state.project.format || "16:9");
@@ -5741,8 +5803,8 @@ function renderScene(panel, selected = false) {
     if (format === "custom") {
       const folder = state.folder;
       shapes.value = state.project.format || "16:9";
-      const text = await ask({ title: "Custom aspect ratio", label: "Width : height", value: shapes.value,
-        note: "Enter a ratio such as 5:4.", confirm: "Set format" });
+      const text = await ask({ title: "自定义画幅", label: "宽 : 高", value: shapes.value,
+        note: "输入宽高比，例如 5:4。", confirm: "设置画幅" });
       if (!text) return;
       try { format = (await fetchSize(text)).format; } catch (error) { toast(error.message, true); return; }
       if (state.folder !== folder) return;
@@ -5755,11 +5817,11 @@ function renderScene(panel, selected = false) {
   shape.append(shapeTitle, shapes);
   const formatHint = document.createElement("p");
   formatHint.className = "hint";
-  formatHint.textContent = "New renders and imports use this ratio unless you set their dimensions. Export follows the widest take in the cut.";
+  formatHint.textContent = "新生成和导入的素材默认使用此画幅。导出以剪辑中最宽版本的尺寸为准。";
   const model = document.createElement("label");
   model.className = "choice";
   const modelTitle = document.createElement("span");
-  modelTitle.textContent = "Model";
+  modelTitle.textContent = "模型";
   const models = document.createElement("select");
   models.dataset.key = "Model";
   // A project that names no model renders with the first one installed, as the server does.
@@ -5767,7 +5829,7 @@ function renderScene(panel, selected = false) {
   for (const profile of menuProfiles()) {
     const option = document.createElement("option");
     option.value = profile.id;
-    option.textContent = profile.available ? profile.title : profile.title + " (not installed)";
+    option.textContent = profile.available ? profile.title : profile.title + "（未安装）";
     option.disabled = !profile.available && profile.id !== current;
     option.selected = profile.id === current;
     models.append(option);
@@ -5777,8 +5839,8 @@ function renderScene(panel, selected = false) {
   const describeModel = () => {
     const profile = profileOf(models.value);
     if (!profile) modelHint.textContent = "";
-    else if (profile.available) modelHint.textContent = [profile.hint + " New renders use it.", ...state.finals, ...state.encoders.missing].join(" ");
-    else modelHint.textContent = "Not installed. Needs " + profile.missing.join(" and ") + ".";
+    else if (profile.available) modelHint.textContent = [profile.hint + "。后续生成将使用此模型。", ...state.finals, ...state.encoders.missing].join(" ");
+    else modelHint.textContent = "尚未安装，需要" + profile.missing.join("、") + ".";
   };
   describeModel();
   models.addEventListener("change", () => {
@@ -5795,7 +5857,7 @@ function renderScene(panel, selected = false) {
   const manageModels = document.createElement("button");
   manageModels.type = "button";
   manageModels.className = "label-action";
-  manageModels.textContent = "Models and their settings";
+  manageModels.textContent = "模型与参数";
   manageModels.dataset.key = "Models";
   manageModels.addEventListener("click", (event) => {
     event.preventDefault();
@@ -5806,22 +5868,22 @@ function renderScene(panel, selected = false) {
   // Format and language side by side: the two things a project is made in.
   const made = document.createElement("div");
   made.className = "pair";
-  made.append(shape, field("Language", state.project.language || "", (v) => {
+  made.append(shape, field("对白语言", state.project.language || "", (v) => {
     if (v.trim()) state.project.language = v.trim();
     else delete state.project.language;
-  }, { placeholder: "English" }));
+  }, { placeholder: "英语" }));
   // Text encoder (including Universal Conditioner when installed) sits right in the Model section;
   // Video VAE and full model file overrides stay reachable in the Models dialog.
   const textEncoders = state.profiles.length ? textEncoderControl({ showHint: true }) : [];
-  const files = state.profiles.length && encoderChoices().length ? [settingRow("settings", "Model files", modelFilesSummary(), () => {
+  const files = state.profiles.length && encoderChoices().length ? [settingRow("settings", "模型文件", modelFilesSummary(), () => {
     openModels(null);
     $("modelsBody").querySelector(".model-files")?.scrollIntoView({ block: "start" });
   })] : [];
   panel.replaceChildren(
     head,
-    section("Look", lookFields(), "look"),
-    section("Format", [made, formatHint, ...sizeChoices()], "format"),
-    ...(state.profiles.length ? [section("Model", [model, modelHint, ...textEncoders, ...setupButton(), ...files], "model")] : []),
+    section("风格", lookFields(), "look"),
+    section("画幅", [made, formatHint, ...sizeChoices()], "format"),
+    ...(state.profiles.length ? [section("模型", [model, modelHint, ...textEncoders, ...setupButton(), ...files], "model")] : []),
     ...[loraSection(), patchSection(), hybridSection(), writingSection(), notesSection()].filter(Boolean),
   );
 }
@@ -5832,15 +5894,15 @@ function lookFields() {
   const label = document.createElement("label");
   label.className = "choice";
   const title = document.createElement("span");
-  title.textContent = "Style library";
+  title.textContent = "风格库";
   const pick = document.createElement("select");
-  pick.setAttribute("aria-label", "Style library");
+  pick.setAttribute("aria-label", "风格库");
   pick.dataset.key = "lookLibrary";
-  pick.append(new Option("Choose a look…", ""));
+  pick.append(new Option("选择风格…", ""));
   const matched = state.looks.find((look) => look.style === state.project.style);
   for (const builtin of [false, true]) {
     const group = document.createElement("optgroup");
-    group.label = builtin ? "Built-in looks" : "Your looks";
+    group.label = builtin ? "内置风格" : "我的风格";
     for (const look of state.looks.filter((look) => Boolean(look.builtin) === builtin)) group.append(new Option(look.name, look.id));
     if (group.children.length) pick.append(group);
   }
@@ -5857,17 +5919,17 @@ function lookFields() {
   label.append(title, pick);
   const saveLook = document.createElement("button");
   saveLook.className = "quiet";
-  saveLook.textContent = "Save look";
-  saveLook.title = "Save this style for every project";
+  saveLook.textContent = "保存风格";
+  saveLook.title = "保存此风格，供所有项目使用";
   saveLook.addEventListener("click", saveCurrentLook);
   row.append(label, saveLook);
   const selected = state.looks.find((look) => look.id === pick.value);
   if (selected && !selected.builtin) {
     const remove = document.createElement("button");
     remove.className = "label-action";
-    remove.textContent = "Remove saved look";
+    remove.textContent = "移除已保存的风格";
     remove.addEventListener("click", async () => {
-      const yes = await ask({ title: "Remove " + selected.name + "?", confirm: "Remove look", danger: true,
+      const yes = await ask({ title: "移除" + selected.name + "?", confirm: "Remove look", danger: true,
         note: "Projects keep the style they already use. This removes only the saved look from your library." });
       if (!yes) return;
       try {
@@ -5880,15 +5942,15 @@ function lookFields() {
   }
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Saved looks are shared by all projects on this ComfyUI. Choose one, then edit its style below.";
-  return [row, field("Style for every clip", state.project.style, (v) => (state.project.style = v), { area: true }), hint];
+  hint.textContent = "已保存的风格可供此 ComfyUI 中的所有项目使用。选择后可在下方编辑风格描述。";
+  return [row, field("所有镜头的风格", state.project.style, (v) => (state.project.style = v), { area: true }), hint];
 }
 
 async function saveCurrentLook() {
   const style = state.project.style;
-  if (!style?.trim()) return toast("Write a style before saving a look.", true);
+  if (!style?.trim()) return toast("请先填写风格描述。", true);
   const selected = state.looks.find((look) => look.id === state.lookSelection && !look.builtin);
-  const name = await ask({ title: "Save a look", value: selected?.name || "", confirm: "Save look",
+  const name = await ask({ title: "保存风格", value: selected?.name || "", confirm: "Save look",
     note: selected ? "Keep the name to update this saved look, or give it a new name to save a copy." : "Give this style a name. It will be available in every project on this ComfyUI." });
   if (name === null) return;
   try {
@@ -5897,7 +5959,7 @@ async function saveCurrentLook() {
     state.looks = result.looks;
     state.lookSelection = result.look.id;
     renderInspector();
-    toast("Saved " + result.look.name + " to the style library.");
+    toast("已保存" + result.look.name + "到风格库。");
   } catch (error) { toast(error.message, true); }
 }
 
@@ -5918,7 +5980,7 @@ function modelFilesSummary() {
 function sizeChoices() {
   const table = state.sizes?.[state.project.format || "16:9"];
   if (!table) return [];
-  const names = { small: "Small", medium: "Medium", large: "Large", full: "Full", sharp: "Sharp" };
+  const names = { small: "小", medium: "中", large: "大", full: "全尺寸", sharp: "锐化" };
   // A sharp final goes through RelayVSR, so it is on offer only where that is installed.
   const relay = (state.upscalers || []).find((row) => row.id === "relayvsr");
   // A size of the project's own is written "1024x576": what the server takes, checked the same way.
@@ -5947,7 +6009,7 @@ function sizeChoices() {
       option.selected = row.id === current;
       if (row.id === "sharp" && relay && !relay.installed) {
         option.disabled = row.id !== current;
-        option.textContent += " (needs RelayVSR)";
+        option.textContent += "（需要 RelayVSR）";
       }
       select.append(option);
     }
@@ -5955,7 +6017,7 @@ function sizeChoices() {
     if (own) {
       ownOption.value = "own";
       // The boxes under the menu show the numbers: the menu is too narrow for both.
-      ownOption.textContent = "Your own size";
+      ownOption.textContent = "自定义尺寸";
       ownOption.selected = !!mine;
       select.append(ownOption);
     }
@@ -5982,7 +6044,7 @@ function sizeChoices() {
     const says = (size) => {
       const format = (state.project.format || "16:9").split(":").map(Number);
       const off = Math.abs(size[0] / size[1] - format[0] / format[1]) > 0.04;
-      note.textContent = (size[0] * size[1] / 1e6).toFixed(2) + " megapixels" + (off ? ", not " + (state.project.format || "16:9") : "");
+      note.textContent = (size[0] * size[1] / 1e6).toFixed(2) + "百万像素" + (off ? ", not " + (state.project.format || "16:9") : "");
     };
     const boxes = mine.map((side, n) => {
       const box = document.createElement("input");
@@ -5991,7 +6053,7 @@ function sizeChoices() {
       box.max = own.max;
       box.step = own.step;
       box.value = side;
-      box.setAttribute("aria-label", title + (n ? ", height" : ", width"));
+      box.setAttribute("aria-label", title + (n ? "，高度" : "，宽度"));
       box.addEventListener("change", () => {
         // Onto the grid H3 needs, whatever was typed.
         const size = boxes.map((b) => Math.min(own.max, Math.max(own.min, Math.round((Number(b.value) || 0) / own.step) * own.step)));
@@ -6009,7 +6071,7 @@ function sizeChoices() {
     const fromRatio = document.createElement("button");
     fromRatio.type = "button";
     fromRatio.className = "quiet small";
-    fromRatio.textContent = "Set by longest side or megapixels…";
+    fromRatio.textContent = "按最长边或百万像素设置…";
     fromRatio.addEventListener("click", () => openSizeTarget(quality, mine, setSize));
     label.append(fromRatio);
     return label;
@@ -6018,17 +6080,17 @@ function sizeChoices() {
   hint.className = "hint";
   const full = table.final.find((row) => row.id === "full");
   const sharp = table.final.find((row) => row.id === "sharp");
-  hint.textContent = "New renders use these sizes. A smaller one needs less GPU memory and renders faster."
+  hint.textContent = "新生成使用此尺寸。尺寸越小，显存占用越低，速度越快。"
     + (full ? " Full samples at " + full.width + " × " + full.height + ", then redraws its last steps at " + full.out[0] + " × " + full.out[1] + "." : "")
-    + (sharp ? " Sharp samples at the same size once, enlarges the picture two times with RelayVSR and scales it down to "
-      + sharp.out[0] + " × " + sharp.out[1] + ": quicker than Full, with crisper edges and the smoother skin of the sampled size."
-      + (relay && !relay.installed ? " It needs " + relay.missing.join(" and ") + " from " + relay.source + " on Hugging Face." : "") : "")
-    + (own ? " Your own size takes any width and height from " + own.min + " to " + own.max + " in steps of " + own.step
-      + ", and comes out as sampled." : "")
-    + " Steps are set per model, in Models and their settings.";
+    + (sharp ? "锐化档按原尺寸采样一次，经 RelayVSR 放大两倍，再缩到"
+      + sharp.out[0] + " × " + sharp.out[1] + "。比全尺寸精修更快，边缘更清晰，皮肤保留原采样尺寸的平滑度。"
+      + (relay && !relay.installed ? " It needs " + relay.missing.join(" and ") + " from " + relay.source + "（Hugging Face）。" : "") : "")
+    + (own ? "可自定义宽和高，范围为" + own.min + " to " + own.max + "，间隔为" + own.step
+      + "，直接按设定尺寸生成。" : "")
+    + "采样步数可在「模型与参数」里按模型设置。";
   const pair = document.createElement("div");
   pair.className = "pair";
-  pair.append(choice("draft", "Draft size"), choice("final", "Final size"));
+  pair.append(choice("draft", "草稿尺寸"), choice("final", "成片尺寸"));
   return [pair, hint];
 }
 
@@ -6059,7 +6121,7 @@ function openSizeTarget(quality, dimensions, setSize) {
     target.value = longest ? Math.max(...dimensions) : +(dimensions[0] * dimensions[1] / 1e6).toFixed(6);
     measure();
   }
-  $("sizeTargetTitle").textContent = quality === "draft" ? "Custom draft size" : "Custom final size";
+  $("sizeTargetTitle").textContent = quality === "draft" ? "自定义草稿尺寸" : "自定义成片尺寸";
   ratio.value = state.project.format || "16:9";
   method.value = "longest_side";
   target.oninput = ratio.oninput = measure;
@@ -6085,7 +6147,7 @@ function renderBinPanel(panel, bin) {
   const name = document.createElement("input");
   name.className = "name-input";
   name.value = bin.name;
-  name.setAttribute("aria-label", "Bin name");
+  name.setAttribute("aria-label", "素材箱名称");
   name.dataset.key = "name";
   name.addEventListener("focus", () => checkpoint(), { once: true });
   name.addEventListener("input", () => {
@@ -6099,24 +6161,27 @@ function renderBinPanel(panel, bin) {
   });
   const row = document.createElement("div");
   row.className = "head-row";
-  row.append(name, trashButton("Delete bin", () => deleteBin(bin)));
+  row.append(name, trashButton("删除素材箱", () => deleteBin(bin)));
   const line = document.createElement("p");
   line.className = "status";
-  line.textContent = inside.length ? inside.length + (inside.length === 1 ? " clip" : " clips") : "Empty";
+  line.textContent = inside.length ? inside.length + (inside.length === 1 ? "个镜头" : "个镜头") : "空";
   head.append(row, line);
   const about = document.createElement("p");
   about.className = "hint";
-  about.textContent = "Drag clips onto this bin in the Clips panel to file them here, or onto the list below the bins to take them out. While the bin is selected, new clips and imports go in it.";
+  about.textContent = "在片段面板中，把片段拖入素材箱分类，或拖到素材箱下方的列表移出。选中素材箱时，新建或导入的片段会加入其中。";
   const keep = document.createElement("p");
   keep.className = "hint";
-  keep.textContent = "Deleting the bin keeps its clips.";
-  panel.replaceChildren(head, section("Bin", [about, keep]));
+  keep.textContent = "删除素材箱会保留其中的片段。";
+  panel.replaceChildren(head, section("素材箱", [about, keep]));
 }
 
 // What the inspector last showed, so a new selection starts at the top and on its own tab.
 let inspected = "";
 
 // The inspector's tabs: the parts of whatever is selected, then the project, which is always there.
+const inspectorLabels = { Shot: "镜头", Footage: "素材", Takes: "版本", Timeline: "时间线", Motion: "动作", Project: "项目",
+  "Cast member": "角色", Bin: "素材箱", Sound: "声音", Track: "音轨", VFX: "视效" };
+
 function renderTabs(tabs) {
   const bar = $("inspTabs");
   const focused = bar.contains(document.activeElement);
@@ -6131,13 +6196,14 @@ function renderTabs(tabs) {
     const mark = { Shot: "shot", Footage: "shot", Takes: "takes", Timeline: "timeline", Motion: "motion", Project: "project",
       "Cast member": "person", Bin: "project", Sound: "wave", Track: "wave", VFX: "sparkle" }[label];
     if (mark) tab.append(icon(mark));
+    const name = inspectorLabels[label] ?? label;
     const words = document.createElement("span");
     words.className = "insp-label";
-    words.textContent = label;
+    words.textContent = name;
     tab.append(words);
     // In a narrow panel the words hide, so the tab keeps its name for screen readers and as a tip.
-    tab.title = label;
-    tab.setAttribute("aria-label", count ? label + ", " + count : label);
+    tab.title = name;
+    tab.setAttribute("aria-label", count ? name + "，" + count : name);
     if (count) {
       const number = document.createElement("span");
       number.className = "insp-count";
@@ -6180,8 +6246,8 @@ function helpToggle() {
   button.type = "button";
   button.className = "insp-help";
   button.setAttribute("aria-pressed", String(showHelp));
-  button.setAttribute("aria-label", "Help");
-  button.title = showHelp ? "Hide the explanations" : "Show the explanations under each setting";
+  button.setAttribute("aria-label", "帮助");
+  button.title = showHelp ? "隐藏说明" : "显示每项设置下方的说明";
   button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.7M12 16.8h.01"/></svg>';
   button.addEventListener("click", () => {
     showHelp = !showHelp;
@@ -6273,7 +6339,7 @@ function drawInspector() {
   const name = document.createElement("input");
   name.className = "name-input";
   name.value = clip.name;
-  name.setAttribute("aria-label", "Clip name");
+  name.setAttribute("aria-label", "镜头名称");
   name.dataset.key = "name";
   name.addEventListener("focus", () => checkpoint(), { once: true });
   name.addEventListener("input", () => {
@@ -6288,20 +6354,20 @@ function drawInspector() {
   line.textContent = status.text + ", " + clipSeconds(clip);
   const row = document.createElement("div");
   row.className = "head-row";
-  row.append(name, trashButton("Delete clip", () => deleteClip(clip)));
+  row.append(name, trashButton("删除镜头", () => deleteClip(clip)));
   head.append(row, line);
 
   const parts = [head];
   if (clip.error && !job) {
     const notice = document.createElement("p");
     notice.className = "notice";
-    notice.textContent = "The last render failed. " + clip.error;
+    notice.textContent = "上次生成失败。" + clip.error;
     parts.push(notice);
   }
   if (isStale(clip) && !job) {
     const notice = document.createElement("p");
     notice.className = "notice";
-    notice.textContent = "The clip this one joins has changed, so the join may show. Render it again to fix that.";
+    notice.textContent = "连接的镜头已变更，接缝可能可见。请重新生成。";
     parts.push(notice);
   }
 
@@ -6309,14 +6375,14 @@ function drawInspector() {
     const take = activeTake(clip);
     const source = document.createElement("p");
     source.className = "footage-source";
-    source.textContent = "Imported from " + (take?.source || take?.file || "a file");
+    source.textContent = "导入来源：" + (take?.source || take?.file || "文件");
     const about = document.createElement("p");
     about.className = "hint";
-    about.textContent = "On the timeline, use Generate to extend this footage, edit with a prompt, or bridge to the next clip.";
-    if (state.tab === "timeline") parts.push(section("On the timeline", timelineControls(placed)), clipEnvelopePanel(placed, take));
-    else if (state.tab === "shot") parts.push(section("Footage", [source, about]));
+    about.textContent = "在时间线中使用「生成」，可续拍素材、按提示词编辑，或桥接到下一镜头。";
+    if (state.tab === "timeline") parts.push(section("时间线操作", timelineControls(placed)), clipEnvelopePanel(placed, take));
+    else if (state.tab === "shot") parts.push(section("导入素材", [source, about]));
     if (state.tab === "takes" && clip.takes.length) {
-      parts.push(section("Takes", versions(clip)));
+      parts.push(section("版本", versions(clip)));
     }
     const foot = document.createElement("div");
     foot.className = "inspector-foot";
@@ -6330,7 +6396,7 @@ function drawInspector() {
       progress.textContent = status.text;
       const cancel = document.createElement("button");
       cancel.className = "quiet";
-      cancel.textContent = job.upscaled ? "Cancel upscale" : "Cancel render";
+      cancel.textContent = job.upscaled ? "取消放大" : "取消生成";
       cancel.onclick = () => cancelJob(job);
       actions.append(cancel);
       foot.append(progress);
@@ -6339,16 +6405,16 @@ function drawInspector() {
         const range = finishRange(clip, take, placed);
         const finish = document.createElement("button");
         finish.className = "primary";
-        finish.textContent = range?.partial ? "Finish this part" : "Finish draft";
+        finish.textContent = range?.partial ? "精修选段" : "精修草稿";
         finish.title = range?.partial
-          ? "Render only " + timecode(range.a) + " – " + timecode(range.b - 1) + " at Final quality, reusing this draft's latents when available, and splice it into the take."
-          : "Make a final from this draft, reusing its latents when available.";
+          ? "仅生成" + timecode(range.a) + " – " + timecode(range.b - 1) + "的成片质量画面。有缓存时复用草稿潜空间，再贴回这个版本。"
+          : "从这个草稿精修成片。有缓存时复用草稿潜空间。";
         finish.addEventListener("click", () => finishDraft(clip, placed));
         actions.append(finish);
         if (range?.partial) {
           const spanNote = document.createElement("p");
           spanNote.className = "hint";
-          spanNote.textContent = "Part " + timecode(range.a) + " – " + timecode(range.b - 1)
+          spanNote.textContent = "选段 " + timecode(range.a) + " – " + timecode(range.b - 1)
             + " · " + ((range.b - range.a) / FPS).toFixed(2) + " s";
           foot.append(spanNote);
         }
@@ -6361,13 +6427,13 @@ function drawInspector() {
     panel.replaceChildren(...parts);
     return;
   }
-  if (state.tab === "timeline") parts.push(section("On the timeline", timelineControls(placed)),
+  if (state.tab === "timeline") parts.push(section("时间线操作", timelineControls(placed)),
     clipEnvelopePanel(placed, activeTake(clip)), styleMarkersSection(clip));
 
   const timing = document.createElement("div");
   timing.className = "two";
   const motionFrames = clip.motion?.source ? clip.motion.source.out - clip.motion.source.in : 0;
-  const duration = plainField("Seconds", clip.sprite ? Number(((clip.sprite.frames || 39) / FPS).toFixed(2)) : motionFrames > 0 ? Number((motionFrames / FPS).toFixed(3)) : clip.seconds, { type: "number" });
+  const duration = plainField("时长（秒）", clip.sprite ? Number(((clip.sprite.frames || 39) / FPS).toFixed(2)) : motionFrames > 0 ? Number((motionFrames / FPS).toFixed(3)) : clip.seconds, { type: "number" });
   Object.assign(duration.input, { min: "0.5", max: "60", step: "any", required: true });
   duration.input.disabled = Boolean(clip.sprite || clip.motion);
   duration.input.dataset.key = "Seconds";
@@ -6381,12 +6447,12 @@ function drawInspector() {
     if (duration.input.validity.valid && clip.mid_guides?.length) {
       const { first, last } = midGuideLimits(clip, duration.input.valueAsNumber);
       const outside = clip.mid_guides.find(g => g.frame < first || g.frame > last);
-      if (outside) duration.input.setCustomValidity("Move or remove the guide at frame " + outside.frame + " first.");
+      if (outside) duration.input.setCustomValidity("请先移动或移除第 " + outside.frame + " 帧的引导图。");
     }
     const valid = duration.input.validity.valid;
     duration.input.setAttribute("aria-invalid", String(!valid));
-    durationHint.textContent = valid ? "" : (duration.input.validity.customError ? duration.input.validationMessage : "Enter 0.5 to 60 seconds.")
-      + " The shot is still " + clip.seconds + " s.";
+    durationHint.textContent = valid ? "" : (duration.input.validity.customError ? duration.input.validationMessage : "请输入 0.5 到 60 秒。")
+      + "当前镜头仍为 " + clip.seconds + " 秒。";
     return valid;
   }
   duration.input.addEventListener("input", validateDuration);
@@ -6395,7 +6461,7 @@ function drawInspector() {
     checkpoint();
     clip.seconds = duration.input.valueAsNumber;
     resizePlanned(clip);
-    line.textContent = clipStatus(clip).text + ", " + clipSeconds(clip);
+    line.textContent = clipStatus(clip).text + "，" + clipSeconds(clip);
     const guideSection = $("inspector").querySelector(".mid-guides");
     if (guideSection) updateGuideLimits(guideSection, clip);
     renderBin();
@@ -6403,21 +6469,22 @@ function drawInspector() {
   });
   duration.wrap.append(durationHint);
   timing.append(
-    field("Camera", clip.camera, (v) => (clip.camera = v), { placeholder: "Slow push in" }),
+    field("镜头语言", clip.camera, (v) => (clip.camera = v), { placeholder: "镜头缓慢推进" }),
     duration.wrap,
   );
-  const happens = field(clip.motion ? "Character / scene notes" : "What happens", clip.action, (v) => (clip.action = v), {
+  const happens = field(clip.motion ? "角色或场景说明" : "画面动作", clip.action, (v) => (clip.action = v), {
+    key: clip.motion ? "Character / scene notes" : "What happens",
     big: true,
     placeholder: clip.motion
-      ? "Optional: brief hair, outfit or style note."
-      : "Describe what we see and hear, in the order it happens. Type @ to mention cast.",
+      ? "可选：简要描述发型、服装或风格。"
+      : "按发生顺序描述画面和声音。输入 @ 可引用角色。",
   });
   happens.querySelector("textarea").dataset.castMention = "visual";
   const happensLabel = happens.querySelector("span");
   happensLabel.classList.add("label-row");
   if (!clip.motion) happensLabel.append(rewriteButton(clip));
   if (state.tab === "shot" && clip.motion) parts.push(motionSection(clip));
-  if (state.tab === "shot") parts.push(section("Shot", [
+  if (state.tab === "shot") parts.push(section("镜头", [
     happens,
     timing,
     ...(!clip.motion && state.project.cast?.some((p) => p.file || p.refmod) ? castPicker(clip) : []),
@@ -6432,48 +6499,48 @@ function drawInspector() {
   }
 
   const voiced = ["speaker", "dialogue", "sound", "music"].filter((k) => String(clip[k] || "").trim()).length;
-  const speakerField = field("Who speaks", clip.speaker, (v) => (clip.speaker = v), {
-    placeholder: (state.project.cast || []).some((p) => p.voice) ? "@" + state.project.cast.find((p) => p.voice).name + " uses their voice" : "The old keeper, low and gravelly",
+  const speakerField = field("说话人", clip.speaker, (v) => (clip.speaker = v), {
+    placeholder: (state.project.cast || []).some((p) => p.voice) ? "@" + state.project.cast.find((p) => p.voice).name + "（使用该角色音色）" : "年长的守门人，声音低沉沙哑",
   });
   speakerField.querySelector("input").dataset.castMention = "voice";
-  if (state.tab === "shot") parts.push(disclosure("Dialogue and sound", voiced > 0, voiced ? voiced + " set" : "", [
+  if (state.tab === "shot") parts.push(disclosure("对白与声音", voiced > 0, voiced ? "已设置 " + voiced + " 项" : "", [
     speakerField,
-    field("What they say", clip.dialogue, (v) => (clip.dialogue = v), { area: true }),
-    field("Language", clip.language || "", (v) => {
+    field("台词", clip.dialogue, (v) => (clip.dialogue = v), { area: true }),
+    field("对白语言", clip.language || "", (v) => {
       if (v.trim()) clip.language = v.trim();
       else delete clip.language;
     }, { placeholder: state.project.language || "English" }),
-    field("Sound", clip.sound, (v) => (clip.sound = v), { area: true, placeholder: "Rain on glass, distant thunder" }),
-    field("Music", clip.music, (v) => (clip.music = v), { placeholder: "None" }),
+    field("声音", clip.sound, (v) => (clip.sound = v), { area: true, placeholder: "雨点落在玻璃上，远处响起雷声" }),
+    field("音乐", clip.music, (v) => (clip.music = v), { placeholder: "无" }),
   ], "speech"));
 
   if (state.tab === "shot") {
-    parts.push(disclosure("Picture to a track", Boolean(clip.track), clip.track ? "Set" : "", trackSection(clip), "wave"));
+    parts.push(disclosure("按录音生成画面", Boolean(clip.track), clip.track ? "设置" : "", trackSection(clip), "wave"));
     // The clip's own model and LoRAs. The LoRAs, with their strengths and timing, are set in a dialog.
     const own = (clip.loras || []).length;
     const loras = state.loras.length || own
       ? [settingRow("layers", "LoRAs", loraSummary(clip), () => openPanelDialog(
-        () => "LoRAs for " + (clipOf(clip.id)?.name || "this clip"),
+        () => "LoRA 设置 · " + (clipOf(clip.id)?.name || "当前镜头"),
         () => (clipOf(clip.id) ? loraSection(clipOf(clip.id)) : null)))]
       : [];
     const custom = Boolean(profileOf(clip.profile));
-    parts.push(disclosure("Model and LoRAs", custom || own > 0,
+    parts.push(disclosure("模型与 LoRA", custom || own > 0,
       [custom ? profileOf(clip.profile).title : "", own ? (own === 1 ? "1 LoRA" : own + " LoRAs") : ""].filter(Boolean).join(", "),
       [...clipModel(clip), ...loras], "model"));
   }
 
-  const seed = field("Seed", clip.seed ?? "", (v) => {
+  const seed = field("随机种子", clip.seed ?? "", (v) => {
     clip.seed = v.trim() === "" ? null : Number(v);
-  }, { type: "number", placeholder: "A new one each render" });
+  }, { type: "number", placeholder: "每次生成随机选择" });
   if (state.tab !== "takes") {
     // Only the Takes tab lists them.
   } else if (clip.takes.length) {
-    parts.push(section("Takes", [...versions(clip), seed]));
+    parts.push(section("版本", [...versions(clip), seed]));
   } else {
     const none = document.createElement("p");
     none.className = "hint";
-    none.textContent = "No takes yet. Render a draft to make the first one.";
-    parts.push(section("Takes", [none, seed]));
+    none.textContent = "尚无版本，先生成一条草稿。";
+    parts.push(section("版本", [none, seed]));
   }
 
   const foot = document.createElement("div");
@@ -6488,13 +6555,13 @@ function drawInspector() {
     progress.textContent = status.text;
     const cancel = document.createElement("button");
     cancel.className = "quiet";
-    cancel.textContent = "Cancel render";
+    cancel.textContent = "取消生成";
     cancel.addEventListener("click", () => cancelJob(job));
     actions.append(cancel);
     foot.append(progress);
   } else {
     const primaryQuality = clip.takes.length ? "final" : "draft";
-    for (const [quality, label] of [["draft", "Render draft"], ["final", "Render final"]]) {
+    for (const [quality, label] of [["draft", "生成草稿"], ["final", "生成成片"]]) {
       const button = document.createElement("button");
       button.className = quality === primaryQuality ? "primary" : "quiet";
       button.textContent = label;
@@ -6506,11 +6573,11 @@ function drawInspector() {
       const range = finishRange(clip, shown, placed);
       const finish = document.createElement("button");
       finish.className = "quiet";
-      finish.textContent = range?.partial ? "Finish this part" : "Finish draft";
-      finish.title = shown?.sprite ? "Refine this sprite at 512 × 768 with its saved loop timing, scale and pivot."
-        : range?.partial ? "Refine only " + timecode(range.a) + " – " + timecode(range.b - 1) + " from this draft's latents and splice it into the take."
-        : "Make a final from the draft you see: the same shot, framing, motion and sound, redrawn at the selected Final size. "
-          + "Only the final's last steps run, so it is faster than Render final, and there is no new seed to hope for.";
+      finish.textContent = range?.partial ? "精修选段" : "精修草稿";
+      finish.title = shown?.sprite ? "以 512 × 768 精修，沿用已保存的循环节奏、比例和中心点。"
+        : range?.partial ? "仅精修" + timecode(range.a) + " – " + timecode(range.b - 1) + "，复用草稿潜空间并贴回这个版本。"
+        : "以所选成片尺寸精修当前草稿，保留镜头、构图、动作和声音。"
+          + "只运行成片的后几步，速度比重新生成更快，并沿用原种子。";
       finish.addEventListener("click", () => finishDraft(clip, placed));
       actions.append(finish);
     }
@@ -6542,21 +6609,21 @@ function upscaleControls(clip) {
     }
   };
   const which = document.createElement("select");
-  which.setAttribute("aria-label", "Upscaler");
+  which.setAttribute("aria-label", "放大模型");
   const stable = upscalers.filter((row) => row.installed && !row.experimental);
   const chosen = stable.find((row) => row.id === remembered("h3.upscaler", ""))?.id || stable[0]?.id || "";
-  if (!chosen) which.append(new Option("Choose an upscaler", ""));
+  if (!chosen) which.append(new Option("选择放大模型", ""));
   for (const row of upscalers) {
     const option = document.createElement("option");
     option.value = row.id;
-    option.textContent = row.title + (row.installed ? "" : " · setup");
+    option.textContent = row.title + (row.installed ? "" : " · 配置");
     option.selected = row.id === chosen;
     which.append(option);
   }
   // RelayVSR only: how much of the detail it adds is kept. All of it sharpens most, and can age a face.
   const detail = document.createElement("select");
-  detail.setAttribute("aria-label", "How much detail the upscale adds");
-  detail.title = "How much of the detail the upscaler adds is kept. More is sharper; on a face, all of it brings out pores and shine and can make it look older.";
+  detail.setAttribute("aria-label", "放大新增细节的强度");
+  detail.title = "控制保留多少放大新增的细节。数值越高越锐利，但可能让脸部毛孔和油光更明显。";
   const kept = remembered("h3.upscaleDetail", "0.5");
   for (const [value, label] of [["0.25", "A little detail"], ["0.5", "Some detail"], ["0.75", "More detail"], ["1", "All detail"]]) {
     const option = document.createElement("option");
@@ -6568,7 +6635,7 @@ function upscaleControls(clip) {
   detail.addEventListener("change", () => remember("h3.upscaleDetail", detail.value));
   const button = document.createElement("button");
   button.className = "quiet";
-  button.textContent = "Upscale 2x";
+  button.textContent = "放大 2 倍";
   const note = document.createElement("p");
   note.className = "hint upscale-note";
   note.setAttribute("aria-live", "polite");
@@ -6576,8 +6643,8 @@ function upscaleControls(clip) {
     const row = upscalers.find((r) => r.id === which.value);
     detail.hidden = !row?.detail;
     button.disabled = !row?.installed;
-    which.title = row?.about || "Choose an upscaler";
-    button.title = row ? "Enlarge this final to " + 2 * shape[0] + " x " + 2 * shape[1] + " with " + row.title + ". " + row.about : "";
+    which.title = row?.about || "选择放大模型";
+    button.title = row ? "将此成片放大到" + 2 * shape[0] + " x " + 2 * shape[1] + " with " + row.title + ". " + row.about : "";
     note.hidden = !row?.experimental;
     note.textContent = row?.experimental ? row.about + " " + row.setup : "";
     if (row?.experimental && !row.installed) {
@@ -6585,7 +6652,7 @@ function upscaleControls(clip) {
       link.href = row.source;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = "Wrapper setup";
+      link.textContent = "插件配置";
       note.append(" ", link);
     }
   };
@@ -6599,7 +6666,7 @@ function upscaleControls(clip) {
   const upscale = document.createElement("div");
   upscale.className = "actions upscale-row";
   upscale.setAttribute("role", "group");
-  upscale.setAttribute("aria-label", "Upscale this take");
+  upscale.setAttribute("aria-label", "放大此版本");
   upscale.append(which, detail, button, note);
   return upscale;
 }
@@ -6633,7 +6700,7 @@ function cycleTake(step) {
   const index = clip.takes.indexOf(activeTake(clip));
   const take = clip.takes[(index + step + clip.takes.length) % clip.takes.length];
   chooseTake(clip, take);
-  toast("Take " + (clip.takes.indexOf(take) + 1) + " of " + clip.takes.length);
+  toast("版本 " + (clip.takes.indexOf(take) + 1) + "/" + clip.takes.length);
 }
 
 function versions(clip) {
@@ -6644,10 +6711,10 @@ function versions(clip) {
   clip.takes.forEach((take, index) => {
     const button = document.createElement("button");
     button.className = "take" + (take === current ? " on" : "");
-    button.title = "Click to choose, Ctrl or Command-click to compare, or drag to the viewer or timeline";
+    button.title = "点击选中，按 Ctrl 或 Command 点击进行比较，也可拖到播放器或时间线。";
     if (comparison && (take === comparison.a || take === comparison.b)) {
       button.dataset.comparison = take === comparison.a ? "A" : "B";
-      button.setAttribute("aria-label", "Compare " + button.dataset.comparison + " · Take " + (index + 1));
+      button.setAttribute("aria-label", "比较" + button.dataset.comparison + " · 版本 " + (index + 1));
     }
     bindTakeDrag(button, clip, take);
     // Its picture scrubs through the take as the pointer crosses it, like a clip in the Clips panel.
@@ -6659,16 +6726,16 @@ function versions(clip) {
     img.style.setProperty("--frame", String(shape));
     skim(img, take, "contain");
     const label = document.createElement("span");
-    const editLabel = take.edit?.motion ? ", motion transfer · " : take.edit ? ", prompt edit · " : ", ";
-    const qualityLabel = take.quality === "final" && take.final_ranges?.length ? "partial final" : take.quality;
-    label.textContent = "Take " + (index + 1) + editLabel + qualityLabel;
+    const editLabel = take.edit?.motion ? " · 动作迁移 · " : take.edit ? " · 提示词编辑 · " : " · ";
+    const qualityLabel = takeQualityLabel(take);
+    label.textContent = "版本 " + (index + 1) + editLabel + qualityLabel;
     const madeWith = take.models?.profile_title || profileOf(take.models?.profile)?.title;
     const patched = (take.models?.patches || []).map((row) => patchOf(row.node)?.title || row.node);
     if (take.edit) label.title = take.edit.prompt;
-    else if (madeWith) label.title = "Made with " + madeWith + (take.models?.steps ? ", " + take.models.steps + " steps, " + take.models.sampler : "")
-      + (patched.length ? ", patched with " + patched.join(", ") : "");
+    else if (madeWith) label.title = "生成配置：" + madeWith + (take.models?.steps ? ", " + take.models.steps + "步，" + take.models.sampler : "")
+      + (patched.length ? "，已应用补丁" + patched.join(", ") : "");
     const seed = document.createElement("small");
-    seed.textContent = "Seed " + take.seed;
+    seed.textContent = "种子 " + take.seed;
     button.append(img, label, seed);
     button.addEventListener("click", event => {
       if (event.ctrlKey || event.metaKey) {
@@ -6693,48 +6760,48 @@ function versions(clip) {
   };
   const alternate = clip.takes.find(take => take.id === current.edit?.take)
     || clip.takes.findLast(take => take.edit?.take === current.id) || clip.takes.findLast(take => take !== current);
-  const compare = button("Compare takes", () => {
+  const compare = button("比较版本", () => {
     if (comparison) closeComparison();
     else toggleComparison(clip, alternate);
     $("inspBody").querySelector("[data-compare-toggle]")?.focus({ preventScroll: true });
-  }, !alternate, "", "Compare two takes in the viewer with a draggable divider");
+  }, !alternate, "", "拖动播放器中的分隔线，对比两个版本");
   compare.dataset.compareToggle = "";
   compare.setAttribute("aria-pressed", String(Boolean(comparison)));
-  button("Edit with prompt", () => openPromptEdit(clip), Boolean(jobFor(clip.id)));
+  button("用提示词编辑", () => openPromptEdit(clip), Boolean(jobFor(clip.id)));
   const motionOff = motionUnavailable(clip);
-  button("Motion transfer", () => openMotionTransfer(clip), Boolean(motionOff), "", motionOff);
+  button("动作迁移", () => openMotionTransfer(clip), Boolean(motionOff), "", motionOff);
   if (clip.kind !== "footage") {
-    button("Keep seed", () => {
+    button("保留种子", () => {
       checkpoint();
       clip.seed = current.seed;
       save();
       renderInspector();
-      toast("Renders of this clip now use seed " + current.seed + ".");
-    }, false, "pin", "Render this clip again with the seed of the take shown");
-    button("Restore prompt", () => {
+      toast("此镜头后续生成使用种子 " + current.seed + ".");
+    }, false, "pin", "下次生成此镜头时使用当前版本的种子");
+    button("恢复提示词", () => {
       checkpoint();
       restoreTakeFields(clip, current.saved);
       save();
       renderInspector();
-    }, !current.saved, "restore", "Restore the shot text, timing, style markers and mid-frame guides from this take");
+    }, !current.saved, "restore", "恢复该版本的镜头描述、时序、风格标记和中间帧引导");
   }
-  button("Add as clip", () => {
+  button("另存为片段", () => {
     const item = placeTakeAsClip(clip, current.id);
     if (item) focusInBin('.clip[data-clip="' + CSS.escape(item.clip) + '"]');
-  }, false, "plus", "Append the selected take as its own clip");
+  }, false, "plus", "将所选版本作为独立片段添加");
   // Deleting sits apart from the safe actions, at the end of the row.
   const spacer = document.createElement("span");
   spacer.className = "spacer";
   tools.append(spacer);
-  button("Manage takes…", () => openTakeManager(clip), clip.kind === "footage" && clip.takes.length < 2,
-    "", "Select takes to remove from this clip");
+  button("管理版本…", () => openTakeManager(clip), clip.kind === "footage" && clip.takes.length < 2,
+    "", "选择要从该镜头删除的版本");
   const summary = takeSummaryStrip(clip, current, comparison);
   return summary ? [takes, summary, tools] : [takes, tools];
 }
 
 function formatParamValue(value) {
   if (value === null || value === undefined) return "";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -6750,58 +6817,58 @@ function takeParamSections(clip, take) {
 
   // 1. Render
   const size = take.size || m.sample_size;
-  const qualityLabel = take.quality === "final" && take.final_ranges?.length ? "partial final" : (take.quality || "—");
+  const qualityLabel = takeQualityLabel(take);
   const renderRows = [
-    { key: "quality", label: "Quality", value: qualityLabel },
-    take.seed !== undefined && take.seed !== null ? { key: "seed", label: "Seed", value: String(take.seed) } : null,
-    Array.isArray(size) && size.length >= 2 ? { key: "size", label: "Size", value: size[0] + " × " + size[1] } : null,
-    take.frames ? { key: "frames", label: "Duration", value: take.frames + " frames (" + (take.frames / FPS).toFixed(2) + "s)" } : null,
-    take.finished ? { key: "finished", label: "Finished from", value: "Take " + ((clip.takes.findIndex((t) => t.id === take.finished) + 1) || take.finished) } : null,
-    take.upscaler ? { key: "upscaler_name", label: "Video upscaler", value: take.upscaler + (take.detail !== undefined ? " (detail " + take.detail + ")" : "") } : null,
-    m.video_upscaler ? { key: "video_upscaler", label: "Upscaler model", value: m.video_upscaler } : null,
-    take.edit ? { key: "edit", label: "Edit", value: (take.edit.motion ? "Motion transfer" : "Prompt edit") + (take.edit.prompt ? " · " + take.edit.prompt : "") } : null,
+    { key: "quality", label: "质量", value: qualityLabel },
+    take.seed !== undefined && take.seed !== null ? { key: "seed", label: "随机种子", value: String(take.seed) } : null,
+    Array.isArray(size) && size.length >= 2 ? { key: "size", label: "尺寸", value: size[0] + " × " + size[1] } : null,
+    take.frames ? { key: "frames", label: "时长", value: take.frames + " 帧（" + (take.frames / FPS).toFixed(2) + " 秒）" } : null,
+    take.finished ? { key: "finished", label: "精修来源", value: "版本 " + ((clip.takes.findIndex((t) => t.id === take.finished) + 1) || take.finished) } : null,
+    take.upscaler ? { key: "upscaler_name", label: "视频放大模型", value: take.upscaler + (take.detail !== undefined ? "（细节 " + take.detail + "）" : "") } : null,
+    m.video_upscaler ? { key: "video_upscaler", label: "放大权重", value: m.video_upscaler } : null,
+    take.edit ? { key: "edit", label: "编辑", value: (take.edit.motion ? "动作迁移" : "提示词编辑") + (take.edit.prompt ? " · " + take.edit.prompt : "") } : null,
   ];
-  push("Render", renderRows);
+  push("生成", renderRows);
 
   // 2. Model
   const profileName = m.profile_title || profileOf(m.profile)?.title || m.profile || "";
   const modelRows = [
-    profileName ? { key: "profile", label: "Profile", value: profileName } : null,
-    m.unet ? { key: "unet", label: "Diffusion model", value: m.unet } : null,
-    m.checkpoint ? { key: "checkpoint", label: "Checkpoint mode", value: m.checkpoint } : null,
+    profileName ? { key: "profile", label: "模型预设", value: profileName } : null,
+    m.unet ? { key: "unet", label: "扩散模型", value: m.unet } : null,
+    m.checkpoint ? { key: "checkpoint", label: "模型模式", value: m.checkpoint } : null,
     m.hybrid ? {
       key: "hybrid",
-      label: "Hybrid block swap",
+      label: "混合模型块替换",
       value: `${fileName(m.hybrid.base)} + ${fileName(m.hybrid.overlay)} · blocks ${m.hybrid.blocks} (${m.hybrid.scope}${m.hybrid.weight_dtype && m.hybrid.weight_dtype !== "default" ? ", " + m.hybrid.weight_dtype : ""})`,
     } : null,
-    m.text_encoder ? { key: "text_encoder", label: "Text encoder", value: m.text_encoder } : null,
-    m.text_conditioner ? { key: "text_conditioner", label: "Conditioner", value: m.text_conditioner } : null,
-    m.text_projection ? { key: "text_projection", label: "Text projection", value: m.text_projection } : null,
-    m.vae ? { key: "vae", label: "Video VAE", value: m.vae } : null,
-    m.audio_vae ? { key: "audio_vae", label: "Audio VAE", value: m.audio_vae } : null,
+    m.text_encoder ? { key: "text_encoder", label: "文本编码器", value: m.text_encoder } : null,
+    m.text_conditioner ? { key: "text_conditioner", label: "条件编码器", value: m.text_conditioner } : null,
+    m.text_projection ? { key: "text_projection", label: "文本投影层", value: m.text_projection } : null,
+    m.vae ? { key: "vae", label: "视频 VAE", value: m.vae } : null,
+    m.audio_vae ? { key: "audio_vae", label: "音频 VAE", value: m.audio_vae } : null,
   ];
-  push("Model", modelRows);
+  push("模型", modelRows);
 
   // 3. Sampling
   const samplingRows = [
-    m.steps !== undefined ? { key: "steps", label: "Steps", value: String(m.steps) } : null,
-    m.sampler ? { key: "sampler", label: "Sampler", value: m.sampler } : null,
+    m.steps !== undefined ? { key: "steps", label: "采样步数", value: String(m.steps) } : null,
+    m.sampler ? { key: "sampler", label: "采样器", value: m.sampler } : null,
     m.sampler_inputs ? {
       key: "sampler_inputs",
-      label: "Sampler options",
+      label: "采样器选项",
       value: Object.entries(m.sampler_inputs).map(([k, v]) => k + "=" + formatParamValue(v)).join(", "),
     } : null,
-    m.scheduler ? { key: "scheduler", label: "Scheduler", value: String(m.scheduler) } : null,
-    m.sigmas ? { key: "sigmas", label: "Sigmas", value: String(m.sigmas) } : null,
+    m.scheduler ? { key: "scheduler", label: "调度器", value: String(m.scheduler) } : null,
+    m.sigmas ? { key: "sigmas", label: "Sigma 序列", value: String(m.sigmas) } : null,
     m.shift !== undefined ? {
       key: "shift",
-      label: "Sigma shift",
+      label: "Sigma 偏移",
       value: "video " + m.shift + (m.shift_audio !== undefined ? ", audio " + m.shift_audio : ""),
     } : null,
-    m.upscaler ? { key: "latent_upscaler", label: "Latent upscaler", value: m.upscaler } : null,
+    m.upscaler ? { key: "latent_upscaler", label: "潜空间放大模型", value: m.upscaler } : null,
     m.refine ? {
       key: "refine",
-      label: "Pass-2 refine",
+      label: "二采精修",
       value: [
         Array.isArray(m.refine.size) ? m.refine.size[0] + " × " + m.refine.size[1] : "",
         m.refine.steps ? m.refine.steps + " steps" : "",
@@ -6811,21 +6878,21 @@ function takeParamSections(clip, take) {
       ].filter(Boolean).join(" · "),
     } : null,
   ];
-  push("Sampling", samplingRows);
+  push("采样", samplingRows);
 
   // 4. LoRAs
   const loraRows = [];
   if (m.profile_lora) {
     loraRows.push({
       key: "profile_lora",
-      label: "Profile LoRA",
+      label: "预设 LoRA",
       value: m.profile_lora + (m.profile_lora_strength !== undefined ? " @ " + m.profile_lora_strength : ""),
     });
   }
   if (m.lora) {
     loraRows.push({
       key: "realism_lora",
-      label: "Realism Slider",
+      label: "写实度",
       value: m.lora + (m.lora_strength !== undefined ? " @ " + m.lora_strength : ""),
     });
   }
@@ -6842,7 +6909,7 @@ function takeParamSections(clip, take) {
     const entries = Object.entries(row.inputs || {});
     const formatted = entries.length
       ? entries.map(([k, v]) => k + "=" + formatParamValue(v)).join(", ")
-      : "(defaults)";
+      : "（默认值）";
     return {
       key: "patch_" + idx + "_" + row.node,
       label: title,
@@ -6851,7 +6918,7 @@ function takeParamSections(clip, take) {
       value: formatted,
     };
   });
-  push("Model patches", patchRows);
+  push("模型补丁", patchRows);
 
   // 6. RefMods
   const refmodRows = (m.refmods || []).map((row, idx) => ({
@@ -6926,39 +6993,39 @@ function takeSummaryStrip(clip, current, comparison) {
     const { diffs } = compareTakeParams(clip, comparison.a, comparison.b);
     const title = document.createElement("div");
     title.className = "take-summary-title";
-    title.textContent = `Comparing Take ${idxA} vs Take ${idxB} · `
-      + (diffs.length ? `${diffs.length} ${diffs.length === 1 ? "difference" : "differences"}` : "identical parameters");
+    title.textContent = `比较版本 ${idxA} 与版本 ${idxB} · `
+      + (diffs.length ? `${diffs.length} 项差异` : "参数相同");
     body.append(title);
     if (diffs.length) {
       diffs.slice(0, 6).forEach((d) => addChip(d.label, "diff"));
-      if (diffs.length > 6) addChip("+" + (diffs.length - 6) + " more", "diff");
+      if (diffs.length > 6) addChip("+" + (diffs.length - 6) + " 项", "diff");
       body.append(chips);
     }
-    action.textContent = "Compare details…";
+    action.textContent = "比较详情…";
     action.addEventListener("click", () => openTakeDetails(clip, comparison.a, comparison.b));
   } else {
     const m = current.models || {};
     const title = document.createElement("div");
     title.className = "take-summary-title";
     const idx = clip.takes.indexOf(current) + 1;
-    title.textContent = `Take ${idx} parameters`;
+    title.textContent = `版本 ${idx} 的参数`;
     body.append(title);
     const profileName = m.profile_title || profileOf(m.profile)?.title || (m.unet ? fileName(m.unet) : "");
     if (profileName) addChip(profileName);
-    if (m.hybrid) addChip("Hybrid " + m.hybrid.blocks + " (" + m.hybrid.scope + ")", "accent");
+    if (m.hybrid) addChip("混合模型 " + m.hybrid.blocks + " (" + m.hybrid.scope + ")", "accent");
     else if (m.checkpoint) addChip(m.checkpoint);
-    if (m.steps || m.sampler) addChip([m.steps ? m.steps + " steps" : "", m.sampler || ""].filter(Boolean).join(" · "));
+    if (m.steps || m.sampler) addChip([m.steps ? m.steps + " 步" : "", m.sampler || ""].filter(Boolean).join(" · "));
     const sz = current.size || m.sample_size;
     if (Array.isArray(sz) && sz.length >= 2) addChip(sz[0] + "×" + sz[1]);
     const loraCount = (m.loras || []).length;
     if (loraCount) addChip(loraCount + (loraCount === 1 ? " LoRA" : " LoRAs"));
     const patchCount = (m.patches || []).length;
-    if (patchCount) addChip(patchCount + (patchCount === 1 ? " patch" : " patches"));
+    if (patchCount) addChip(patchCount + " 个补丁");
     const refmodCount = (m.refmods || []).length;
     if (refmodCount) addChip(refmodCount + (refmodCount === 1 ? " RefMod" : " RefMods"));
-    if (!chips.childElementCount) addChip(current.quality ? current.quality + " · Seed " + current.seed : "No recorded parameters");
+    if (!chips.childElementCount) addChip(current.quality ? takeQualityLabel(current) + " · 种子 " + current.seed : "暂无已记录参数");
     body.append(chips);
-    action.textContent = "Details…";
+    action.textContent = "详情…";
     action.addEventListener("click", () => openTakeDetails(clip, current));
   }
   box.append(body, action);
@@ -6967,7 +7034,7 @@ function takeSummaryStrip(clip, current, comparison) {
 
 function formatTakeParamsText(clip, take) {
   const idx = clip.takes.indexOf(take) + 1;
-  const lines = [`${clip.name} — Take ${idx}`];
+  const lines = [`${clip.name} · 版本 ${idx}`];
   for (const sec of takeParamSections(clip, take)) {
     lines.push("", `[${sec.title}]`);
     for (const row of sec.rows) {
@@ -6981,15 +7048,15 @@ function formatTakeDiffText(clip, takeA, takeB) {
   const idxA = clip.takes.indexOf(takeA) + 1;
   const idxB = clip.takes.indexOf(takeB) + 1;
   const { diffs } = compareTakeParams(clip, takeA, takeB);
-  const lines = [`${clip.name} — Take ${idxA} vs Take ${idxB} (${diffs.length} differences)`];
+  const lines = [`${clip.name} · 版本 ${idxA} 与版本 ${idxB}（${diffs.length} 项差异）`];
   if (!diffs.length) {
-    lines.push("No parameter differences.");
+    lines.push("参数相同。");
     return lines.join("\n");
   }
   for (const d of diffs) {
     lines.push(`${d.section} / ${d.label}:`);
-    lines.push(`  A (Take ${idxA}): ${d.a || "—"}`);
-    lines.push(`  B (Take ${idxB}): ${d.b || "—"}`);
+    lines.push(`  A（版本 ${idxA}）：${d.a || "—"}`);
+    lines.push(`  B（版本 ${idxB}）：${d.b || "—"}`);
   }
   return lines.join("\n");
 }
@@ -7089,8 +7156,8 @@ function openTakeDetails(clip, takeA, takeB = null) {
   diffWrap.hidden = !isCompare;
   if (isCompare) diffOnly.checked = false;
   title.textContent = isCompare
-    ? `Compare parameters · Take ${idxA} vs Take ${idxB} · ${clip.name}`
-    : `Take ${idxA} parameters · ${clip.name}`;
+    ? `参数对照 · 版本 ${idxA}与版本 ${idxB} · ${clip.name}`
+    : `版本 ${idxA}项参数 · ${clip.name}`;
 
   const renderBody = () => {
     body.replaceChildren();
@@ -7100,7 +7167,7 @@ function openTakeDetails(clip, takeA, takeB = null) {
       if (onlyDiffs && !diffs.length) {
         const p = document.createElement("p");
         p.className = "hint";
-        p.textContent = "Take " + idxA + " and Take " + idxB + " have identical recorded parameters.";
+        p.textContent = "版本 " + idxA + "与版本 " + idxB + "的记录参数相同。";
         body.append(p);
         return;
       }
@@ -7149,7 +7216,7 @@ function openTakeDetails(clip, takeA, takeB = null) {
     if (!sections.length) {
       const p = document.createElement("p");
       p.className = "hint";
-      p.textContent = "No generation parameters were recorded for this take.";
+      p.textContent = "该版本没有生成参数记录。";
       body.append(p);
       return;
     }
@@ -7188,7 +7255,7 @@ function openTakeDetails(clip, takeA, takeB = null) {
           } else {
             const p = document.createElement("p");
             p.className = "hint";
-            p.textContent = "Default inputs";
+            p.textContent = "默认输入";
             card.append(p);
           }
           cards.append(card);
@@ -7217,14 +7284,14 @@ function openTakeDetails(clip, takeA, takeB = null) {
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
   copyBtn.className = "quiet";
-  copyBtn.textContent = isCompare ? "Copy diff" : "Copy parameters";
+  copyBtn.textContent = isCompare ? "复制差异" : "复制参数";
   copyBtn.addEventListener("click", async () => {
     try {
       const text = isCompare ? formatTakeDiffText(clip, takeA, takeB) : formatTakeParamsText(clip, takeA);
       await navigator.clipboard.writeText(text);
-      toast(isCompare ? "Copied parameter diff to clipboard." : "Copied take parameters to clipboard.");
+      toast(isCompare ? "参数差异已复制。" : "版本参数已复制。");
     } catch {
-      toast("Could not copy to clipboard.", true);
+      toast("无法复制到剪贴板。", true);
     }
   });
   foot.append(copyBtn);
@@ -7237,20 +7304,20 @@ function openTakeDetails(clip, takeA, takeB = null) {
       const restoreA = document.createElement("button");
       restoreA.type = "button";
       restoreA.className = "quiet";
-      restoreA.textContent = "Restore Take " + idxA;
+      restoreA.textContent = "恢复版本 " + idxA;
       restoreA.addEventListener("click", () => { restoreTakeSettings(clip, takeA); dialog.close(); });
       const restoreB = document.createElement("button");
       restoreB.type = "button";
       restoreB.className = "primary";
-      restoreB.textContent = "Restore Take " + idxB;
+      restoreB.textContent = "恢复版本 " + idxB;
       restoreB.addEventListener("click", () => { restoreTakeSettings(clip, takeB); dialog.close(); });
       foot.append(restoreA, restoreB);
     } else {
       const restoreBtn = document.createElement("button");
       restoreBtn.type = "button";
       restoreBtn.className = "primary";
-      restoreBtn.textContent = "Restore settings";
-      restoreBtn.title = "Apply this take's model, LoRAs, patches, hybrid swap and seed to the project and clip";
+      restoreBtn.textContent = "恢复设置";
+      restoreBtn.title = "将此版本的模型、LoRA、补丁、混合模型块和种子应用到项目与当前镜头";
       restoreBtn.addEventListener("click", () => { restoreTakeSettings(clip, takeA); dialog.close(); });
       foot.append(restoreBtn);
     }
@@ -7267,13 +7334,13 @@ function openTakeManager(clip) {
   function update() {
     const all = selected.size === clip.takes.length;
     apply.disabled = !selected.size || (all && clip.kind === "footage");
-    apply.textContent = selected.size ? "Remove " + selected.size + (selected.size === 1 ? " take" : " takes") : "Remove selected";
-    hint.textContent = all ? (clip.kind === "footage" ? "Keep the last take of imported footage."
-      : "This clears the renders from the shot. Its prompt and timeline placements stay ready for a new take.") : selected.has(active)
-      ? "The newest remaining take will play in this clip. Its other independent placements keep their own takes."
-      : "Remove versions from this clip. Their media files stay available to other placements and project history.";
+    apply.textContent = selected.size ? "移除" + selected.size + (selected.size === 1 ? "个版本" : "个版本") : "移除选中版本";
+    hint.textContent = all ? (clip.kind === "footage" ? "导入素材须至少保留一个版本。"
+      : "清除此镜头的生成版本，保留提示词和时间线位置，方便重新生成。") : selected.has(active)
+      ? "该镜头将播放剩余版本中最新的一个。其他独立放置的片段继续使用各自的版本。"
+      : "从当前镜头移除版本。媒体文件保留，仍可由其他片段和项目历史使用。";
   }
-  $("takeManagerTitle").textContent = "Manage takes · " + clip.name;
+  $("takeManagerTitle").textContent = "管理版本 · " + clip.name;
   list.replaceChildren();
   for (const [index, take] of clip.takes.entries()) {
     const row = document.createElement("label"), check = document.createElement("input");
@@ -7286,7 +7353,7 @@ function openTakeManager(clip) {
       image.alt = "";
       row.append(image);
     }
-    row.append("Take " + (index + 1) + " · " + take.quality + (take.id === active ? " · Active" : ""));
+    row.append("版本 " + (index + 1) + " · " + takeQualityLabel(take) + (take.id === active ? " · 当前" : ""));
     list.append(row);
   }
   $("takeManagerClose").onclick = () => dialog.close();
@@ -7297,28 +7364,28 @@ function openTakeManager(clip) {
     const takes = [...selected];
     try {
       const clear = takes.length === clip.takes.length;
-      if (clear && !await ask({ title: "Clear every take from " + clip.name + "?", confirm: "Clear takes", danger: true,
+      if (clear && !await ask({ title: "清除全部版本 · " + clip.name + "?", confirm: "Clear takes", danger: true,
         note: "Keep the shot and its timeline edits. You can render a new take at any time." })) {
         update();
         return;
       }
       await flush();
-      if (unsaved()) throw new Error("Save the project before removing takes.");
+      if (unsaved()) throw new Error("移除版本前请保存项目。");
       const latest = clipOf(clip.id);
       if (!latest || activeTake(latest)?.id !== active || latest.takes.length !== clip.takes.length)
-        throw new Error("The takes have changed. Close this dialog and select them again.");
+        throw new Error("版本列表已变化，请关闭窗口后重新选择。");
       const path = "/project/" + folder;
       const previous = state.project.revision;
       const reply = await postJson(path + "/ops", { revision: previous, client: clientId,
         ops: [{ op: "remove_takes", clip: clip.id, takes, allow_empty: clear }] });
       dialog.close();
       await refreshProject(true);
-      toast("Removed " + takes.length + (takes.length === 1 ? " take." : " takes."), false, {
-        label: "Undo", run: async () => {
+      toast("已移除" + takes.length + (takes.length === 1 ? "个版本。" : "个版本。"), false, {
+        label: "撤销", run: async () => {
           if (state.folder !== folder) return;
           try {
             await flush();
-            if (unsaved()) throw new Error("Save the project before undoing.");
+            if (unsaved()) throw new Error("撤销前请保存项目。");
             await postJson(path + "/restore", { revision: previous, if_revision: reply.revision, client: clientId });
             await refreshProject(true);
           } catch (error) { toast(error.message, true); }
@@ -7354,7 +7421,7 @@ function setTransition(item, type, frames) {
   const before = previousItem(item);
   const old = item.transition?.frames || 0;
   if (type !== "none" && (!before || itemEnd(before) < item.start + old)) {
-    toast("Put this clip right after another one to add a transition.", true);
+    toast("请将此片段紧接在另一个片段后面，再添加转场。", true);
     renderInspector();
     return;
   }
@@ -7384,14 +7451,14 @@ function timelineControls(item) {
   percent.max = "400";
   percent.step = "5";
   percent.value = String(Math.round(speedOf(item) * 100));
-  percent.setAttribute("aria-label", "Speed in percent");
+  percent.setAttribute("aria-label", "播放速度百分比");
   percent.addEventListener("change", () => {
     checkpoint();
     setSpeed(item, Number(percent.value) / 100 || 1);
     percent.value = String(Math.round(speedOf(item) * 100));
   });
   const label = document.createElement("span");
-  label.textContent = "Speed %";
+  label.textContent = "速度 %";
   speeds.append(label, percent);
   for (const value of [50, 100, 200]) {
     const preset = document.createElement("button");
@@ -7408,10 +7475,10 @@ function timelineControls(item) {
   const row = document.createElement("div");
   row.className = "speeds transition";
   const name = document.createElement("span");
-  name.textContent = "Transition in";
+  name.textContent = "入场转场";
   const kind = document.createElement("select");
-  kind.setAttribute("aria-label", "Transition in");
-  for (const [value, text] of [["none", "None"], ["dissolve", "Dissolve"], ["black", "Dip to black"], ["wipe", "Wipe"]]) {
+  kind.setAttribute("aria-label", "入场转场");
+  for (const [value, text] of [["none", "无"], ["dissolve", "叠化"], ["black", "淡入淡出至黑场"], ["wipe", "擦除"]]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = text;
@@ -7423,7 +7490,7 @@ function timelineControls(item) {
   length.min = "2";
   length.step = "2";
   length.value = String(item.transition?.frames || 12);
-  length.setAttribute("aria-label", "Transition length in frames");
+  length.setAttribute("aria-label", "转场时长（帧）");
   const apply = () => {
     checkpoint();
     setTransition(item, kind.value, Number(length.value) || 12);
@@ -7431,14 +7498,14 @@ function timelineControls(item) {
   kind.addEventListener("change", apply);
   length.addEventListener("change", apply);
   const unit = document.createElement("span");
-  unit.textContent = "frames";
+  unit.textContent = "帧";
   row.append(name, kind, length, unit);
   const volume = document.createElement("div");
   volume.className = "clip-volume";
   const volumeTitle = document.createElement("span");
-  volumeTitle.textContent = "Volume";
-  volume.title = "How loud this clip plays here on the timeline: 1 is as rendered, 0 is silent. Above 1 it is louder in the export; the viewer tops out at 1.";
-  volume.append(volumeTitle, strengthSlider("Clip volume", (clipOf(item.clip)?.name || "Clip") + " volume", gainOf(item), [0, 2], 1, (v) => {
+  volumeTitle.textContent = "音量";
+  volume.title = "这里设置该片段的时间线音量。1 为原音量，0 为静音。高于 1 会提高导出音量，播放器预览最高为 1。";
+  volume.append(volumeTitle, strengthSlider("Clip volume", (clipOf(item.clip)?.name || "片段") + "音量", gainOf(item), [0, 2], 1, (v) => {
     if (v === 1) delete item.gain;
     else item.gain = v;
     relevel();
@@ -7446,7 +7513,7 @@ function timelineControls(item) {
   }));
   const crop = document.createElement("button");
   crop.className = "quiet";
-  crop.textContent = "Crop and reframe";
+  crop.textContent = "裁切与重新构图";
   crop.disabled = !activeTake(clipOf(item.clip));
   crop.addEventListener("click", () => openPlacementCrop(item));
   box.append(speeds, row, volume, crop);
@@ -7480,7 +7547,7 @@ function takeUse(item) {
   const box = document.createElement("div");
   box.className = "take-use";
   const title = document.createElement("span");
-  title.textContent = "Part of the take";
+  title.textContent = "所用版本范围";
   const bar = document.createElement("div");
   bar.className = "take-bar";
   const win = document.createElement("div");
@@ -7497,15 +7564,15 @@ function takeUse(item) {
     const before = item.in - room.first;
     const after = room.last - item.out;
     note.textContent = !before && !after
-      ? "The clip shows its whole take."
-      : "Shows " + (item.out - item.in) + " of " + total + " frames: " + before + " unused before, " + after + " after. "
-        + "Drag the window, Alt-drag the clip, or press , and . to show another part. The clip keeps its place and length.";
+      ? "当前片段使用整个版本。"
+      : "Shows " + (item.out - item.in) + " of " + total + "帧：" + before + "帧未使用，前面有" + after + "帧在后面。"
+        + "拖动范围窗口、按住 Alt 拖动片段，或按 , 和 . 切换所用范围。片段的位置和长度会保留。";
   };
   say();
   const free = room.before || room.after;
   win.tabIndex = free ? 0 : -1;
   win.setAttribute("role", "slider");
-  win.setAttribute("aria-label", "Part of the take the clip shows");
+  win.setAttribute("aria-label", "当前片段使用的版本范围");
   win.setAttribute("aria-valuemin", "0");
   win.setAttribute("aria-valuemax", String(total - (item.out - item.in)));
   win.setAttribute("aria-valuenow", String(item.in - room.first));
@@ -7590,13 +7657,13 @@ function motionSection(clip) {
     const thumb = document.createElement("img");
     thumb.className = "motion-summary-thumb";
     thumb.src = viewUrl(m.character.file, m.character.subfolder || "");
-    thumb.alt = member?.name || "Character reference";
+    thumb.alt = member?.name || "角色参考图";
     row.append(thumb);
   }
   const info = document.createElement("div");
   info.className = "motion-summary-info";
   const title = document.createElement("b");
-  title.textContent = member ? member.name : (m.character?.file || "Character image");
+  title.textContent = member ? member.name : (m.character?.file || "角色图");
   const meta = document.createElement("span");
   meta.className = "motion-summary-meta";
   const sourceName = sourceClip?.name || src.file || "Source clip";
@@ -7635,14 +7702,14 @@ function motionSection(clip) {
   const editBtn = document.createElement("button");
   editBtn.type = "button";
   editBtn.className = "quiet";
-  editBtn.textContent = "Edit settings";
+  editBtn.textContent = "编辑设置";
   editBtn.disabled = busy;
   editBtn.addEventListener("click", () => openMotionTransfer(clip));
   actions.append(editBtn);
   const pipeBtn = document.createElement("button");
   pipeBtn.type = "button";
   pipeBtn.className = "quiet";
-  pipeBtn.textContent = "Inspect pipeline";
+  pipeBtn.textContent = "查看处理流程";
   pipeBtn.addEventListener("click", () => showTab("motion"));
   actions.append(pipeBtn);
   const current = activeTake(clip);
@@ -7650,12 +7717,12 @@ function motionSection(clip) {
     const finalBtn = document.createElement("button");
     finalBtn.type = "button";
     finalBtn.className = "quiet";
-    finalBtn.textContent = (m.sharp || state.project.sizes?.final === "sharp") ? "Re-render Sharp final" : "Re-render final";
+    finalBtn.textContent = (m.sharp || state.project.sizes?.final === "sharp") ? "重新生成锐化成片" : "重新生成成片";
     finalBtn.addEventListener("click", () => renderClip(clip, "final"));
     actions.append(finalBtn);
   }
   card.append(actions);
-  return section("Motion transfer", [card], "shot");
+  return section("动作迁移", [card], "shot");
 }
 
 const motionTabState = {
@@ -7696,7 +7763,7 @@ function openMotionPreview(url, title, subtitle = "") {
     p.textContent = subtitle;
     titles.append(p);
   }
-  const closeBtn = iconButton("close", "Close preview", () => dialog.close());
+  const closeBtn = iconButton("close", "关闭预览", () => dialog.close());
   head.append(titles, closeBtn);
 
   const body = document.createElement("div");
@@ -7712,11 +7779,11 @@ function openMotionPreview(url, title, subtitle = "") {
   openLink.href = url;
   openLink.target = "_blank";
   openLink.rel = "noopener";
-  openLink.textContent = "Open full image in new tab";
+  openLink.textContent = "在新标签页打开原图";
   const doneBtn = document.createElement("button");
   doneBtn.type = "button";
   doneBtn.className = "quiet";
-  doneBtn.textContent = "Close";
+  doneBtn.textContent = "关闭";
   doneBtn.addEventListener("click", () => dialog.close());
   foot.append(openLink, doneBtn);
 
@@ -7765,7 +7832,7 @@ function renderMotionTab(panel, selectedClip, force = false) {
   } else {
     const empty = document.createElement("p");
     empty.className = "mp-empty";
-    empty.textContent = "Loading motion pipeline status…";
+    empty.textContent = "正在读取动作迁移进度…";
     panel.replaceChildren(empty);
   }
 
@@ -7785,7 +7852,7 @@ function renderMotionTab(panel, selectedClip, force = false) {
       if (state.tab === "motion") {
         const msg = document.createElement("p");
         msg.className = "mp-empty";
-        msg.textContent = "Could not load motion pipeline status: " + error.message;
+        msg.textContent = "无法读取动作迁移进度：" + error.message;
         $("inspBody").replaceChildren(msg);
       }
     });
@@ -7805,25 +7872,25 @@ function drawMotionReport(panel, report) {
   const headTitle = document.createElement("div");
   headTitle.className = "mp-head-title";
   const h2 = document.createElement("h2");
-  h2.textContent = "Motion pipeline";
+  h2.textContent = "动作迁移流程";
   const sub = document.createElement("p");
   sub.className = "mp-head-sub";
   const mCount = (report.motion_clips || []).length;
   const cCount = (report.caches || []).length;
-  sub.textContent = mCount + " motion clip" + (mCount === 1 ? "" : "s")
-    + " · " + cCount + " cached artifact" + (cCount === 1 ? "" : "s");
+  sub.textContent = mCount + "个动作迁移片段" + (mCount === 1 ? "" : "s")
+    + " · " + cCount + "个缓存文件" + (cCount === 1 ? "" : "s");
   headTitle.append(h2, sub);
 
   const headActions = document.createElement("div");
   headActions.className = "mp-head-actions";
-  headActions.append(iconButton("restore", "Refresh pipeline status", () => {
+  headActions.append(iconButton("restore", "刷新处理进度", () => {
     renderMotionTab(panel, inspectedClip, true);
   }));
   if (inspectedClip) {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "quiet";
-    editBtn.textContent = inspectedClip.motion ? "Edit" : "Motion…";
+    editBtn.textContent = inspectedClip.motion ? "编辑" : "动作迁移…";
     editBtn.disabled = Boolean(activeJob);
     editBtn.addEventListener("click", () => openMotionTransfer(inspectedClip));
     headActions.append(editBtn);
@@ -7839,14 +7906,14 @@ function drawMotionReport(panel, report) {
   }
   for (const c of state.project.clips || []) {
     if (!c.motion && c.kind === "footage") {
-      choices.push({ id: c.id, label: c.name + " · Source footage" });
+      choices.push({ id: c.id, label: c.name + " · 原始素材" });
     }
   }
   if (choices.length) {
     const picker = document.createElement("div");
     picker.className = "mp-picker";
     const select = document.createElement("select");
-    select.setAttribute("aria-label", "Inspect clip");
+    select.setAttribute("aria-label", "查看片段");
     for (const ch of choices) {
       const opt = document.createElement("option");
       opt.value = ch.id;
@@ -7874,10 +7941,10 @@ function drawMotionReport(panel, report) {
     const dot = document.createElement("span");
     dot.className = "mp-live-dot";
     const stageText = document.createElement("b");
-    stageText.textContent = activeJob.stage || "Running motion pipeline…";
+    stageText.textContent = activeJob.stage || "正在处理动作迁移…";
     const nodeTag = document.createElement("span");
     nodeTag.className = "mp-live-node";
-    nodeTag.textContent = (activeJob.max ? "Step " + (activeJob.step || 0) + "/" + activeJob.max + " · " : "")
+    nodeTag.textContent = (activeJob.max ? "步骤 " + (activeJob.step || 0) + "/" + activeJob.max + " · " : "")
       + (activeJob.node ? "#" + activeJob.node : "");
     row.append(dot, stageText, nodeTag);
     live.append(row);
@@ -7896,7 +7963,7 @@ function drawMotionReport(panel, report) {
   async function clearMotionCache(kind, file, label) {
     try {
       const res = await postJson("/project/" + state.folder + "/motion/cache/clear", { kind, file: file || "" });
-      toast(res.removed ? "Cleared " + label + " (" + res.removed + " file" + (res.removed === 1 ? "" : "s") + ")." : "No cached files to clear.");
+      toast(res.removed ? "已清理" + label + " (" + res.removed + " file" + (res.removed === 1 ? "" : "s") + ")." : "没有可清理的缓存文件。");
       motionTabState.report = null;
       renderMotionTab($("inspBody"), inspectedClip, true);
     } catch (error) {
@@ -7936,7 +8003,7 @@ function drawMotionReport(panel, report) {
 
       const pill = document.createElement("span");
       pill.className = "mp-pill " + effectiveStatus;
-      pill.textContent = isRunning ? (activeJob.stage || "Running") : (stage.badge || effectiveStatus);
+      pill.textContent = isRunning ? (activeJob.stage || "处理中") : (stage.badge || effectiveStatus);
       top.append(idBox, pill);
       card.append(top);
 
@@ -7958,14 +8025,14 @@ function drawMotionReport(panel, report) {
           span.className = "mp-cov-span";
           span.style.left = ((a / total) * 100).toFixed(2) + "%";
           span.style.width = (Math.max(1, b - a) / total * 100).toFixed(2) + "%";
-          span.title = "Cached frames " + a + "–" + (b - 1);
+          span.title = "已缓存帧 " + a + "–" + (b - 1);
           track.append(span);
         }
         const meta = document.createElement("div");
         meta.className = "mp-cov-meta";
         const pct = Math.round((stage.coverage.cached / total) * 100);
         const left = document.createElement("span");
-        left.textContent = "Cached coverage: " + stage.coverage.cached + "/" + total + "f (" + pct + "%)";
+        left.textContent = "缓存范围：" + stage.coverage.cached + "/" + total + "f (" + pct + "%)";
         const right = document.createElement("span");
         right.textContent = (stage.coverage.spans || []).map(([a, b]) => a + "–" + (b - 1)).join(", ");
         meta.append(left, right);
@@ -7998,7 +8065,7 @@ function drawMotionReport(panel, report) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "mp-preview-btn";
-          btn.title = "Inspect " + label;
+          btn.title = "查看" + label;
           const img = document.createElement("img");
           img.src = url;
           img.alt = label;
@@ -8017,11 +8084,11 @@ function drawMotionReport(panel, report) {
           const foot = document.createElement("div");
           foot.className = "mp-preview-foot";
           const note = document.createElement("span");
-          note.textContent = "Cached cutout reused across renders";
+          note.textContent = "多次生成复用的抠图缓存";
           const clearBtn = document.createElement("button");
           clearBtn.type = "button";
           clearBtn.className = "mp-link danger";
-          clearBtn.textContent = "Clear cache";
+          clearBtn.textContent = "清理缓存";
           clearBtn.addEventListener("click", () => clearMotionCache(stage.cache.kind, stage.cache.file, "character cutout cache"));
           foot.append(note, clearBtn);
           box.append(foot);
@@ -8033,10 +8100,10 @@ function drawMotionReport(panel, report) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "mp-preview-btn";
-        btn.title = "Click to inspect full resolution";
+        btn.title = "点击查看原图";
         const img = document.createElement("img");
         img.src = stage.preview_url;
-        img.alt = stage.title + " preview";
+        img.alt = stage.title + "预览";
         img.loading = "lazy";
         btn.append(img);
         const legend = stage.id === "segmentation"
@@ -8055,14 +8122,14 @@ function drawMotionReport(panel, report) {
         const zoomBtn = document.createElement("button");
         zoomBtn.type = "button";
         zoomBtn.className = "mp-link";
-        zoomBtn.textContent = "Inspect";
+        zoomBtn.textContent = "查看";
         zoomBtn.addEventListener("click", () => openMotionPreview(stage.preview_url, stage.title, legend));
         acts.append(zoomBtn);
         if (stage.cache) {
           const clearBtn = document.createElement("button");
           clearBtn.type = "button";
           clearBtn.className = "mp-link danger";
-          clearBtn.textContent = "Clear";
+          clearBtn.textContent = "清除";
           clearBtn.addEventListener("click", () => clearMotionCache(stage.cache.kind, stage.cache.file, stage.title.toLowerCase() + " cache"));
           acts.append(clearBtn);
         }
@@ -8077,7 +8144,7 @@ function drawMotionReport(panel, report) {
   } else {
     const empty = document.createElement("p");
     empty.className = "mp-empty";
-    empty.textContent = "No motion transfer or source footage clips in this project yet. Import a video and choose Motion transfer to inspect every pipeline stage and intermediate output here.";
+    empty.textContent = "项目中还没有动作迁移或原始素材。导入视频并选择「动作迁移」后，即可在这里查看各个步骤与中间结果。";
     nodes.push(empty);
   }
 
@@ -8086,13 +8153,13 @@ function drawMotionReport(panel, report) {
   cacheDetails.className = "section";
   cacheDetails.open = true;
   const cacheSummary = document.createElement("summary");
-  cacheSummary.textContent = "Stored caches";
+  cacheSummary.textContent = "现有缓存";
   const cacheCount = document.createElement("span");
   cacheCount.className = "filled";
   const totalBytes = (report.caches || []).reduce((acc, c) => acc + (c.size_bytes || 0), 0);
   cacheCount.textContent = (report.caches || []).length
     ? report.caches.length + " · " + formatMotionBytes(totalBytes)
-    : "Empty";
+    : "空";
   cacheSummary.append(cacheCount);
   cacheDetails.append(cacheSummary);
 
@@ -8104,7 +8171,7 @@ function drawMotionReport(panel, report) {
       li.className = "mp-cache-row";
       const tag = document.createElement("span");
       tag.className = "mp-cache-tag " + c.kind;
-      tag.textContent = c.kind === "mask" ? "SAM3" : c.kind === "pose" ? "Pose" : "Cutout";
+      tag.textContent = c.kind === "mask" ? "SAM3" : c.kind === "pose" ? "姿态" : "抠图";
       const info = document.createElement("div");
       info.className = "mp-cache-info";
       const b = document.createElement("b");
@@ -8117,14 +8184,14 @@ function drawMotionReport(panel, report) {
         const viewBtn = document.createElement("button");
         viewBtn.type = "button";
         viewBtn.className = "mp-link";
-        viewBtn.textContent = "View";
+        viewBtn.textContent = "查看";
         viewBtn.addEventListener("click", () => openMotionPreview(c.preview_url, (c.label || "Cache") + " · " + tag.textContent, c.cache_file || ""));
         li.append(viewBtn);
       }
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "mp-link danger";
-      delBtn.textContent = "Clear";
+      delBtn.textContent = "清除";
       delBtn.addEventListener("click", () => clearMotionCache(c.kind, c.file, (c.label || c.kind) + " cache"));
       li.append(delBtn);
       list.append(li);
@@ -8133,13 +8200,13 @@ function drawMotionReport(panel, report) {
     const clearAll = document.createElement("button");
     clearAll.type = "button";
     clearAll.className = "quiet";
-    clearAll.textContent = "Clear all motion caches";
+    clearAll.textContent = "清理全部动作迁移缓存";
     clearAll.addEventListener("click", () => clearMotionCache("all", "", "all motion caches"));
     cacheDetails.append(clearAll);
   } else {
     const none = document.createElement("p");
     none.className = "hint";
-    none.textContent = "SAM 3.1 masks, RT-DETR + SDPose keypoints, and character cutouts are cached automatically on first render and reused across splits.";
+    none.textContent = "首次处理会自动缓存 SAM 3.1 遮罩、RT-DETR + SDPose 关键点和角色抠图，分段时可复用。";
     cacheDetails.append(none);
   }
   nodes.push(cacheDetails);
@@ -8151,10 +8218,10 @@ function drawMotionReport(panel, report) {
   const totalModels = (report.models || []).length;
   modelDetails.open = installedCount < totalModels;
   const modelSummary = document.createElement("summary");
-  modelSummary.textContent = "Pipeline models";
+  modelSummary.textContent = "流程模型";
   const modelCount = document.createElement("span");
   modelCount.className = "filled";
-  modelCount.textContent = installedCount + "/" + totalModels + " ready";
+  modelCount.textContent = installedCount + "/" + totalModels + "已就绪";
   modelSummary.append(modelCount);
   modelDetails.append(modelSummary);
 
@@ -8171,7 +8238,7 @@ function drawMotionReport(panel, report) {
     name.title = m.title;
     const st = document.createElement("span");
     st.className = "mp-model-state";
-    st.textContent = m.installed ? "Ready" : (m.bytes ? gb(m.bytes) : "Missing");
+    st.textContent = m.installed ? "已就绪" : (m.bytes ? gb(m.bytes) : "缺失");
     li.append(dot, name, st);
     modelList.append(li);
   }
@@ -8179,7 +8246,7 @@ function drawMotionReport(panel, report) {
   const manageBtn = document.createElement("button");
   manageBtn.type = "button";
   manageBtn.className = "quiet";
-  manageBtn.textContent = "Manage models…";
+  manageBtn.textContent = "管理模型…";
   manageBtn.addEventListener("click", () => openModels(null));
   modelDetails.append(manageBtn);
   nodes.push(modelDetails);
@@ -8200,7 +8267,7 @@ function spriteSection(clip) {
     const maxGuide = ((next && next.frames) || 39) - 2;
     if (next && clip.mid_guides?.some(g => g.frame > maxGuide)) {
       toggle.checked = Boolean(config);
-      toast("Move or remove guides after frame " + maxGuide + " before updating Sprite Draft.", true);
+      toast("请先移动或移除第" + maxGuide + "帧之后的参考图，再更新精灵动画草稿。", true);
       return;
     }
     checkpoint();
@@ -8229,16 +8296,16 @@ function spriteSection(clip) {
     }
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Choose character views in Cast (tag front/side/back/left for heading routing). For another motion guide, import at least " + spriteFrames + " frames at 24 fps.";
+    hint.textContent = "在角色库标记正面、侧面、背面、左侧等角度。若要使用其他动作参考，请至少导入" + spriteFrames + "帧（24 fps）。";
     children.push(
-      spriteChoice("Facing", [["S", "South"], ["E", "East"], ["N", "North"], ["W", "West"],
+      spriteChoice("朝向", [["S", "South"], ["E", "East"], ["N", "North"], ["W", "West"],
         ["NE", "Northeast"], ["NW", "Northwest"], ["SE", "Southeast"], ["SW", "Southwest"]],
         config.direction, direction => update({ ...config, direction })),
-      spriteChoice("View", [["rpg", "RPG · 45°"], ["overhead", "Overhead · 90°"], ["level", "Eye level"]],
+      spriteChoice("查看", [["rpg", "RPG · 45°"], ["overhead", "Overhead · 90°"], ["level", "Eye level"]],
         config.camera, camera => update({ ...config, camera })),
-      spriteChoice("Canvas", [["square", "Square · 512×512"], ["portrait", "Portrait · 256×384"], ["landscape", "Landscape · 384×256"]],
+      spriteChoice("画布", [["square", "Square · 512×512"], ["portrait", "Portrait · 256×384"], ["landscape", "Landscape · 384×256"]],
         config.canvas || "portrait", canvas => update({ ...config, canvas })),
-      spriteChoice("Length", [["39", "39 frames · 1.6 s"], ["56", "56 frames · 2.3 s"], ["73", "73 frames · 3.0 s"]],
+      spriteChoice("时长", [["39", "39 frames · 1.6 s"], ["56", "56 frames · 2.3 s"], ["73", "73 frames · 3.0 s"]],
         String(spriteFrames), value => {
           const next = { ...config };
           const n = Number(value);
@@ -8246,9 +8313,9 @@ function spriteSection(clip) {
           else delete next.frames;
           update(next);
         }),
-      spriteChoice("Loop poses", Array.from({ length: 9 }, (_, i) => [String(i + 4), String(i + 4)]),
+      spriteChoice("循环姿势数", Array.from({ length: 9 }, (_, i) => [String(i + 4), String(i + 4)]),
         String(config.poses), poses => update({ ...config, poses: Number(poses) })),
-      spriteChoice("Motion guide", [["", "Built-in jog"], ["idle", "Idle · planted stance"], ["prompt", "Use shot prompt"], ...guides],
+      spriteChoice("动作参考", [["", "Built-in jog"], ["idle", "Idle · planted stance"], ["prompt", "Use shot prompt"], ...guides],
         config.guide ? JSON.stringify({ file: config.guide.file, subfolder: config.guide.subfolder || "" }) : (config.motion || ""), key => {
           const next = { ...config };
           delete next.guide;
@@ -8258,30 +8325,30 @@ function spriteSection(clip) {
           else if (key) next.guide = JSON.parse(key);
           update(next);
         }),
-      spriteChoice("Cutout", [["auto", "Auto · prefer BiRefNet"], ["edge", "Background key"]],
+      spriteChoice("抠图", [["auto", "Auto · prefer BiRefNet"], ["edge", "Background key"]],
         config.cutout || "auto", cutout => update({ ...config, cutout })),
-      spriteChoice("Edge", [["soft", "Soft · smooth edge"], ["hard", "Hard · pixel art, no half-transparent pixels"]],
+      spriteChoice("边缘", [["soft", "Soft · smooth edge"], ["hard", "Hard · pixel art, no half-transparent pixels"]],
         config.alpha || "soft", alpha => {
           const next = { ...config };
           if (alpha === "hard") next.alpha = "hard";
           else delete next.alpha;
           update(next);
         }),
-      spriteChoice("Backdrop", [["white", "White"], ["green", "Green"], ["blue", "Blue"]],
+      spriteChoice("背景", [["white", "White"], ["green", "Green"], ["blue", "Blue"]],
         config.backdrop || "white", backdrop => {
           const next = { ...config };
           if (backdrop !== "white") next.backdrop = backdrop;
           else delete next.backdrop;
           update(next);
         }),
-      ...(config.animation ? [spriteChoice("Plays", [["once", "Once · a gesture"], ["loop", "As a cycle · steady speed"]],
+      ...(config.animation ? [spriteChoice("播放次数", [["once", "Once · a gesture"], ["loop", "As a cycle · steady speed"]],
         config.loop ? "loop" : "once", plays => {
           const next = { ...config };
           if (plays === "loop") next.loop = true;
           else delete next.loop;
           update(next);
         })] : []),
-      spriteChoice("Depth", [["off", "Off"], ["on", "On · needs Depth Pro 2 installed"]],
+      spriteChoice("深度", [["off", "Off"], ["on", "On · needs Depth Pro 2 installed"]],
         config.depth || "off", depth => {
           const next = { ...config };
           if (depth === "on") next.depth = "on";
@@ -8292,11 +8359,11 @@ function spriteSection(clip) {
     if (config.self_pin) {
       const pinNote = document.createElement("p");
       pinNote.className = "hint";
-      pinNote.textContent = "Self-pin loop closure: " + config.self_pin.file + " (stride " + config.self_pin.stride + ").";
+      pinNote.textContent = "循环首尾锚定：" + config.self_pin.file + "（步距 " + config.self_pin.stride + ").";
       const clearPin = document.createElement("button");
       clearPin.type = "button";
       clearPin.className = "quiet";
-      clearPin.textContent = "Clear self-pin";
+      clearPin.textContent = "清除首尾锚定";
       clearPin.onclick = () => {
         const next = { ...config };
         delete next.self_pin;
@@ -8306,11 +8373,11 @@ function spriteSection(clip) {
     }
     const open = document.createElement("button");
     open.className = "quiet";
-    open.textContent = "Open in Sprites";
+    open.textContent = "在精灵动画中打开";
     open.onclick = () => spritesRoom.openClip(clip);
     children.push(open);
   }
-  return disclosure("Sprite Draft", Boolean(config), config ? config.direction + " · " + config.poses + " poses" : "", children);
+  return disclosure("精灵动画草稿", Boolean(config), config ? config.direction + " · " + config.poses + "个姿势" : "", children);
 }
 
 const spriteExports = new Map();
@@ -8323,7 +8390,7 @@ function spritePlayback(clip, take) {
   preview.className = "sprite-loop";
   preview.style.width = preview.style.height = sheet.tile + "px";
   preview.role = "img";
-  preview.setAttribute("aria-label", "Sprite loop at game size");
+  preview.setAttribute("aria-label", "按游戏尺寸预览循环");
   const frames = () => [{ backgroundPositionX: "0px" }, { backgroundPositionX: -(sheet.tile * sheet.poses) + "px" }];
   const timing = () => ({ duration: 1000 * sheet.poses / sheet.fps, easing: "steps(" + sheet.poses + ", end)", iterations: Infinity });
   const animation = preview.animate(frames(), timing());
@@ -8333,12 +8400,12 @@ function spritePlayback(clip, take) {
   function playback(running) {
     if (running) animation.play();
     else animation.pause();
-    play.textContent = running ? "Pause loop" : "Play loop";
+    play.textContent = running ? "暂停循环" : "播放循环";
   }
   playback(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   play.onclick = () => playback(animation.playState !== "running");
   const download = document.createElement("a");
-  download.textContent = "Download PNG";
+  download.textContent = "下载 PNG";
   let outputStyle = "illustrated";
   function show(style) {
     outputStyle = style;
@@ -8347,7 +8414,7 @@ function spritePlayback(clip, take) {
     preview.style.backgroundImage = "url(" + download.href + ")";
   }
   show("illustrated");
-  const style = spriteChoice("Output style", [["illustrated", "Illustrated"], ["indexed", "Indexed · 15 colors"]],
+  const style = spriteChoice("输出风格", [["illustrated", "Illustrated"], ["indexed", "Indexed · 15 colors"]],
     "illustrated", show);
   const controls = document.createElement("div");
   controls.className = "sprite-loop-actions";
@@ -8361,8 +8428,8 @@ function spritePlayback(clip, take) {
   const describe = () => sheet.poses + " frames · " + sheet.fps + " fps" + (sheet.cutout ? " · " + sheet.cutout + (sheet.depth ? " + depth" : "") : "");
   info.textContent = describe();
   let request = 0;
-  const size = spriteChoice("Export size", [64, 128, 160, 256].map(n => [String(n), n + " px"]), String(sheet.tile), changeExport);
-  const rate = spriteChoice("Frame rate", [["", "Original · " + sheet.fps + " fps"], ["24", "24 fps"]], "", changeExport);
+  const size = spriteChoice("导出尺寸", [64, 128, 160, 256].map(n => [String(n), n + " px"]), String(sheet.tile), changeExport);
+  const rate = spriteChoice("帧率", [["", "Original · " + sheet.fps + " fps"], ["24", "24 fps"]], "", changeExport);
   const tileSelect = size.querySelector("select");
   const rateSelect = rate.querySelector("select");
   let appliedRate = "";
@@ -8380,7 +8447,7 @@ function spritePlayback(clip, take) {
     try {
       let result = take.sprite;
       if (tile !== result.tile || fps) {
-        info.textContent = "Preparing " + tile + " px PNGs from this take…";
+        info.textContent = "正在准备" + tile + "px PNG 序列…";
         download.hidden = true;
         if (!spriteExports.has(key)) {
           const pending = postJson("/project/" + folder + "/sprite-export", { clip: clip.id, take: take.id, tile, fps });
@@ -8414,7 +8481,7 @@ function spritePlayback(clip, take) {
     if (localStorage.getItem(preference + ".fps") === "24") rateSelect.value = "24";
   } catch (_) {}
   if (Number(tileSelect.value) !== sheet.tile || rateSelect.value) changeExport();
-  return section("Sprite loop", [size, rate, style, stage, controls, info]);
+  return section("精灵动画循环", [size, rate, style, stage, controls, info]);
 }
 
 function midGuideLimits(clip, seconds = clip.seconds) {
@@ -8441,7 +8508,7 @@ function guideFrameAtPlayhead(clip) {
 
 function updateGuideLimits(section, clip) {
   const { first, last, limit } = midGuideLimits(clip);
-  section.querySelector(".hint").textContent = "Use up to " + limit + " guide pictures on source frames " + first + "–" + last
+  section.querySelector(".hint").textContent = "最多使用" + limit + "张参考图，源帧范围为" + first + "–" + last
     + ". A guide steers the next render near its frame. It can cause a brief hold or jump.";
   for (const input of section.querySelectorAll("input")) {
     input.min = first;
@@ -8462,7 +8529,7 @@ function midGuidesSection(clip) {
     return input;
   };
   const where = number("New guide source frame", "");
-  where.placeholder = "Playhead";
+  where.placeholder = "播放头";
   const bar = document.createElement("div");
   bar.className = "mid-guide-add";
   const label = document.createElement("label");
@@ -8476,17 +8543,17 @@ function midGuidesSection(clip) {
   function check(current, frame, previous) {
     const { first, last, limit } = midGuideLimits(current);
     if (!Number.isInteger(frame) || frame < first || frame > last)
-      throw new Error("Move the playhead into this shot or enter a source frame from " + first + " to " + last + ".");
+      throw new Error("将播放头移到此镜头内，或输入源帧位置，起始为" + first + " to " + last + ".");
     const existing = current.mid_guides || [];
-    if (!previous && existing.length >= limit) throw new Error("This shot takes up to " + limit + " mid-frame guides.");
-    if (existing.some((g) => g.frame === frame && g.frame !== previous?.frame)) throw new Error("This frame already has a guide.");
+    if (!previous && existing.length >= limit) throw new Error("此镜头最多使用" + limit + "张中间帧参考图。");
+    if (existing.some((g) => g.frame === frame && g.frame !== previous?.frame)) throw new Error("这一帧已有参考图。");
   }
   function change(previous, frame, asset) {
     const current = clipOf(clip.id);
     if (state.folder !== folder || !current) return;
     const rows = current.mid_guides || [];
     if (previous && !rows.some((g) => g.frame === previous.frame && g.file === previous.file && g.subfolder === previous.subfolder))
-      throw new Error("That guide changed. Select it again.");
+      throw new Error("参考图已更改，请重新选择。");
     if (asset) check(current, frame, previous);
     checkpoint();
     const next = rows.filter((g) => g.frame !== previous?.frame);
@@ -8504,13 +8571,13 @@ function midGuidesSection(clip) {
       if (kind === "upload") {
         file = file || await pickFile($("frameFile"));
         if (!file || state.folder !== folder) return;
-        if (!/\.(png|jpe?g|webp)$/i.test(file.name)) throw new Error("Choose a PNG, JPEG or WebP guide picture.");
+        if (!/\.(png|jpe?g|webp)$/i.test(file.name)) throw new Error("请选择 PNG、JPEG 或 WebP 格式的参考图。");
         asset = await uploadPicture(file);
       } else {
         const selectedFrame = guideFrameAtPlayhead(clip);
         const selectedTake = activeTake(clip);
         const target = selectedFrame !== null && selectedTake ? { take: selectedTake, frame: selectedFrame } : noteTarget();
-        if (!target) throw new Error("Move the playhead to a rendered picture, or upload a guide image.");
+        if (!target) throw new Error("将播放头移到已生成的画面，或上传参考图。");
         asset = await postJson("/project/" + folder + "/grab", { file: target.take.file, subfolder: target.take.subfolder, frame: target.frame });
       }
       change(null, frame, asset);
@@ -8523,19 +8590,19 @@ function midGuidesSection(clip) {
   const rows = guides.map((guide) => {
     const row = document.createElement("div");
     row.className = "mid-guide-row";
-    const picture = inputPicture(clip, guide.frame, guide, "Guide at frame " + guide.frame);
+    const picture = inputPicture(clip, guide.frame, guide, "参考图位于第 " + guide.frame);
     const at = number("Guide source frame " + guide.frame, guide.frame);
     at.onchange = () => {
       try { change(guide, at.value === "" ? null : Number(at.value), guide); }
       catch (error) { at.value = guide.frame; toast(error.message, true); }
     };
-    const remove = iconButton("close", "Remove guide at frame " + guide.frame, () => {
+    const remove = iconButton("close", "移除参考图，帧号：" + guide.frame, () => {
       try { change(guide, null, null); } catch (error) { toast(error.message, true); }
     });
     row.append(picture, "Frame", at, remove);
     return row;
   });
-  const section = disclosure("Mid-frame guides (experimental)", guides.length > 0, guides.length ? guides.length + " set" : "", [hint, bar, ...rows], "picture");
+  const section = disclosure("中间帧参考图（实验性）", guides.length > 0, guides.length ? guides.length + "已设置" : "", [hint, bar, ...rows], "picture");
   section.classList.add("mid-guides");
   updateGuideLimits(section, clip);
   return section;
@@ -8544,13 +8611,13 @@ function midGuidesSection(clip) {
 function addStyleMarker(clip = null) {
   const item = itemAt(state.playhead);
   clip = clip || viewing() || (item && clipOf(item.clip)) || clipOf(state.clip);
-  if (!clip || clip.kind === "footage") return toast("Place the playhead inside a generated clip to add a style marker.");
+  if (!clip || clip.kind === "footage") return toast("将播放头移到已生成的镜头内，再添加风格标记。");
   const length = plannedFrames(clip);
   const frame = Math.max(0, Math.min(length - 1, Math.round(viewing() === clip ? state.sourceFrame
     : item?.clip === clip.id ? item.in + (state.playhead - item.start) * speedOf(item) : 0)));
   const placement = item?.clip === clip.id ? item : sorted().find(row => row.clip === clip.id);
   if ((clip.style_markers || []).some(marker => marker.frame === frame)) return editStyleMarker(clip, frame, placement);
-  if ((clip.style_markers || []).length >= 32) return toast("A clip holds up to 32 style markers.", true);
+  if ((clip.style_markers || []).length >= 32) return toast("一个镜头最多可添加 32 个风格标记。", true);
   checkpoint();
   const markers = clip.style_markers || (clip.style_markers = []);
   if (!markers.length && frame > 0) markers.push({ frame: 0, name: "Project look", style: state.project.style || "" });
@@ -8586,21 +8653,21 @@ function styleMarkersSection(clip) {
   const markers = clip.style_markers || [];
   const hint = document.createElement("p");
   hint.className = "style-experiment";
-  hint.textContent = "A marker sets the look the clip blends toward. Render the clip again after editing.";
+  hint.textContent = "标记决定镜头逐渐转向的风格。编辑后请重新生成。";
   const add = document.createElement("button");
   add.className = "quiet";
-  add.textContent = "Add at playhead";
+  add.textContent = "在播放头处添加";
   add.onclick = () => addStyleMarker(clip);
-  if (!markers.length) return section("Style markers (experimental)", [hint, add]);
+  if (!markers.length) return section("风格标记（实验性）", [hint, add]);
   const selected = (state.styleMarker?.clip === clip.id
     ? markers.find(marker => marker.frame === state.styleMarker.frame) : null) || markers[0];
   const markersList = document.createElement("div");
   markersList.className = "style-marker-list";
-  markersList.setAttribute("aria-label", "Style markers");
+  markersList.setAttribute("aria-label", "风格标记");
   markersList.append(...markers.map(marker => {
     const button = document.createElement("button");
     button.className = "quiet";
-    button.textContent = (marker.name || "Style") + " · " + marker.frame;
+    button.textContent = (marker.name || "风格") + " · " + marker.frame;
     button.setAttribute("aria-pressed", String(marker === selected));
     button.onclick = () => {
       state.styleMarker = { clip: clip.id, frame: marker.frame };
@@ -8619,8 +8686,8 @@ function styleMarkersSection(clip) {
   const style = plainField("Style prompt", selected.style, { area: true });
   style.input.maxLength = 12000;
   const library = document.createElement("select");
-  library.setAttribute("aria-label", "Look preset");
-  library.append(new Option("Choose a look…", ""), ...state.looks.map(look => new Option(look.name, look.id)));
+  library.setAttribute("aria-label", "风格预设");
+  library.append(new Option("选择风格…", ""), ...state.looks.map(look => new Option(look.name, look.id)));
   library.onchange = () => {
     const look = state.looks.find(row => row.id === library.value);
     if (look) {
@@ -8632,8 +8699,8 @@ function styleMarkersSection(clip) {
   actions.className = "style-marker-actions";
   const apply = document.createElement("button");
   apply.className = "primary";
-  apply.textContent = "Save marker";
-  const remove = trashButton("Remove style marker", () => removeStyleMarker(clip, selected.frame));
+  apply.textContent = "保存标记";
+  const remove = trashButton("移除风格标记", () => removeStyleMarker(clip, selected.frame));
   remove.type = "button";
   actions.append(apply, remove);
   const error = document.createElement("p");
@@ -8648,14 +8715,14 @@ function styleMarkersSection(clip) {
     if (!marker) return;
     const others = current.style_markers.filter(point => point !== marker);
     if (others.some(point => point.frame === at)) {
-      error.textContent = "Another marker is already at frame " + at + ".";
+      error.textContent = "此帧已有标记，帧号：" + at + ".";
       frame.input.focus();
       return;
     }
     const styles = new Set([...others.map(point => point.style.trim()), style.input.value.trim()]);
     if (at !== 0 && !others.some(point => point.frame === 0)) styles.add((state.project.style || "").trim());
     if (styles.size > 4) {
-      error.textContent = "A clip can blend up to four distinct looks, including its starting look.";
+      error.textContent = "一个镜头最多可融合四种风格，包含起始风格。";
       return;
     }
     checkpoint();
@@ -8671,7 +8738,7 @@ function styleMarkersSection(clip) {
   pair.className = "pair";
   pair.append(name.wrap, frame.wrap);
   form.append(pair, library, style.wrap, error, actions);
-  return section("Style markers (experimental)", [hint, add, markersList, form]);
+  return section("风格标记（实验性）", [hint, add, markersList, form]);
 }
 
 function renderStyleMarkers() {
@@ -8688,10 +8755,10 @@ function renderStyleMarkers() {
       button.style.left = px(at) + "px";
       const next = clip.style_markers[index + 1];
       button.style.maxWidth = Math.max(12, Math.min(140, px(((next?.frame ?? item.out) - marker.frame) / speedOf(item)) - 2)) + "px";
-      button.textContent = marker.name || "Style";
-      button.setAttribute("aria-label", (marker.name || "Style") + ", frame " + marker.frame);
+      button.textContent = marker.name || "风格";
+      button.setAttribute("aria-label", (marker.name || "风格") + "，帧号 " + marker.frame);
       button.setAttribute("aria-pressed", String(state.styleMarker?.clip === clip.id && state.styleMarker.frame === marker.frame));
-      button.title = "Drag to move, click to edit " + (marker.name || "style") + " at frame " + marker.frame;
+      button.title = "拖动移动，点击编辑" + (marker.name || "style") + "，帧号 " + marker.frame;
       button.addEventListener("click", () => editStyleMarker(clip, marker.frame, item, true));
       button.addEventListener("pointerdown", event => {
         if (event.button !== 0) return;
@@ -8823,10 +8890,10 @@ function drawWave(canvas, item, take, height, selected, display = state.soundDis
 
 async function drawSpectrogram(canvas, item, take) {
   const key = viewUrl(take.file, take.subfolder);
-  canvas.setAttribute("aria-label", "Sound spectrogram: low frequencies at the bottom, high frequencies at the top");
+  canvas.setAttribute("aria-label", "声音频谱图：下方为低频，上方为高频");
   const status = document.createElement("span");
   status.className = "sound-status";
-  status.textContent = "Loading spectrogram…";
+  status.textContent = "正在加载频谱图…";
   // drawWave is also called before an extra sound's canvas is attached to its block.
   queueMicrotask(() => { if (canvas.isConnected) canvas.after(status); });
   try {
@@ -8844,7 +8911,7 @@ async function drawSpectrogram(canvas, item, take) {
     }
     const spectrum = await spectrumCache.get(key);
     if (!canvas.isConnected) return;
-    if (!spectrum) { status.textContent = "No sound"; return; }
+    if (!spectrum) { status.textContent = "无声音"; return; }
     const { picture, frames } = spectrum;
     const from = Math.max(0, Math.min(frames, item.in));
     const to = Math.max(from, Math.min(frames, item.out));
@@ -8853,7 +8920,7 @@ async function drawSpectrogram(canvas, item, take) {
       canvas.width * (to - from) / (item.out - item.in), canvas.height);
     status.remove();
   } catch (error) {
-    status.textContent = "Spectrogram unavailable";
+    status.textContent = "频谱图不可用";
     status.title = error.message;
   }
 }
@@ -8941,10 +9008,10 @@ function soundTrackHead(head, track) {
   name.textContent = label;
   const title = document.createElement("div");
   title.className = "sound-head-title";
-  const automation = iconButton("settings", "Track volume for " + label, () => openTrackVolume(track));
+  const automation = iconButton("settings", "调整轨道音量 · " + label, () => openTrackVolume(track));
   automation.dataset.trackControl = "automation";
   title.append(name, automation);
-  const display = iconButton("wave", label + " display", () => changeSoundDisplay(track));
+  const display = iconButton("wave", label + "显示", () => changeSoundDisplay(track));
   display.dataset.trackControl = "display";
   const controls = [display];
   for (const [key, text, letter] of [["mute", "Mute", "M"], ["solo", "Solo", "S"]]) {
@@ -8952,7 +9019,7 @@ function soundTrackHead(head, track) {
     button.type = "button";
     button.className = "quiet";
     button.textContent = letter;
-    button.title = text + " " + label + " in the viewer";
+    button.title = text + " " + label + "（播放器）";
     button.setAttribute("aria-label", text + " " + label);
     button.dataset.trackControl = key;
     button.onclick = () => {
@@ -8983,7 +9050,7 @@ function updateTrackHeads() {
     const spectrum = (trackDisplay.get(track) || state.soundDisplay) === "spectrogram";
     const display = head.querySelector('[data-track-control="display"]');
     display.replaceChildren(icon(spectrum ? "spectrum" : "wave"));
-    display.title = spectrum ? "Show waveform" : "Show spectrogram";
+    display.title = spectrum ? "显示波形" : "显示频谱图";
     display.setAttribute("aria-pressed", String(spectrum));
     for (const action of ["mute", "solo"]) {
       head.querySelector('[data-track-control="' + action + '"]').setAttribute("aria-pressed", String(Boolean(mix?.[action])));
@@ -9039,7 +9106,7 @@ function renderSounds() {
     block.tabIndex = 0;
     block.setAttribute("role", "button");
     block.setAttribute("aria-pressed", String(selected));
-    block.setAttribute("aria-label", sound.name + ", extra sound on lane " + ((sound.lane || 0) + 2) + ", at " + timecode(sound.start) + " on the timeline");
+    block.setAttribute("aria-label", sound.name + "，附加音轨 " + ((sound.lane || 0) + 2) + "，位置 " + timecode(sound.start) + "（时间线）");
     const canvas = document.createElement("canvas");
     // The waveform reads the same loudness file a clip's does, made when the sound was added.
     const from = (sound.offset || 0) * FPS;
@@ -9076,7 +9143,7 @@ function renderTrackAutomation(lanes) {
   block.dataset.automationTrack = track;
   const sound = trackEnvelope(trackRow(track) || {});
   block.style.width = Math.max(1, px(sound.frames)) + "px";
-  block.title = "Track volume. Click the curve or Alt/Option-click to add a point.";
+  block.title = "轨道音量。点击曲线，或按 Alt／Option 点击以添加关键帧。";
   const live = () => editableTrack(track);
   bindWavePoints(block, live, trackEnvelope, () => {
     state.tab = "track";
@@ -9106,14 +9173,14 @@ function waveformPosition(block, x) {
 }
 
 function addGainPoint(row, sound, position, gain) {
-  if ((row.gain_points?.length || 0) >= 64) return toast("This clip already has 64 volume points.");
+  if ((row.gain_points?.length || 0) >= 64) return toast("此片段已有 64 个音量关键帧。");
   const first = (sound.offset || 0) * FPS;
   const earliest = Math.ceil(first - 1e-6);
   const last = Math.min(Math.round(sound.seconds * FPS), Math.floor(first + sound.frames * (sound.rate || 1) + 1e-6));
-  if (last < earliest) return toast("There is no editable source frame here.");
+  if (last < earliest) return toast("此处没有可编辑的源帧。");
   const frame = Math.max(earliest, Math.min(last,
     Math.round(first + position * sound.frames * (sound.rate || 1))));
-  if (row.gain_points?.some(point => point.frame === frame)) return toast("There is already a point at this frame.");
+  if (row.gain_points?.some(point => point.frame === frame)) return toast("这一帧已有关键帧。");
   checkpoint();
   const level = Math.round((gain ?? curveLevel(sound, frame)) * (sound.track ? 1e5 : 100)) / (sound.track ? 1e5 : 100);
   row.gain_points = [...row.gain_points || [], { frame, gain: level }].sort((a, b) => a.frame - b.frame);
@@ -9123,7 +9190,7 @@ function addGainPoint(row, sound, position, gain) {
 }
 
 function bindWavePoints(block, live, read, select) {
-  block.title = "Alt/Option-click to add a volume point. Drag the handles at either end to adjust fades.";
+  block.title = "按 Alt／Option 点击添加音量关键帧。拖动两端手柄调整淡入淡出。";
   block.addEventListener("pointerdown", event => {
     if (event.button !== 0 || event.target.closest("circle, [data-fade], .edge")) return;
     const line = event.target.classList.contains("gain-line-hit");
@@ -9166,7 +9233,7 @@ function waveformPointAction(block, target, x, live, read) {
     if (!row) return;
     const sound = read(row);
     const at = position ?? (state.playhead - sound.start) / sound.frames;
-    if (at < 0 || at > 1) return toast("Place the playhead inside this sound first.");
+    if (at < 0 || at > 1) return toast("请先将播放头移到这段音频中。");
     if (addGainPoint(row, sound, at)) {
       renderTimeline();
       renderInspector();
@@ -9258,7 +9325,7 @@ function drawSoundEnvelope(block, sound, editable, liveSound = () => soundOf(sou
     dot.setAttribute("r", 4);
     const title = document.createElementNS(ns, "title");
     const level = sound.track ? audioDb(point.gain).toFixed(1) + " dB" : Math.round(100 * point.gain) + "%";
-    title.textContent = "Volume point · " + level + " · Right-click to remove";
+    title.textContent = "音量关键帧 · " + level + " · 右键移除";
     dot.append(title);
     dot.addEventListener("pointerdown", (event) => {
       const bounds = graph.getBoundingClientRect();
@@ -9296,7 +9363,7 @@ function drawSoundEnvelope(block, sound, editable, liveSound = () => soundOf(sou
     handle.setAttribute("height", 8);
     handle.setAttribute("rx", 2);
     const title = document.createElementNS(ns, "title");
-    title.textContent = label + " · " + fade + " frames";
+    title.textContent = label + " · " + fade + "帧";
     handle.append(title);
     handle.addEventListener("pointerdown", event => {
       const width = Math.max(1, graph.getBoundingClientRect().width - 10);
@@ -9320,7 +9387,7 @@ function removeSound(id) {
   state.sound = null;
   save();
   renderAll();
-  toast("Removed " + sound.name + " from the timeline.", false, undoAction);
+  toast("已移除" + sound.name + "（时间线）。", false, undoAction);
 }
 
 function bindSound(block, id) {
@@ -9392,9 +9459,9 @@ function bindSound(block, id) {
 // Lays a sound file under the cut at start (default playhead), on the first lane where nothing is in its way.
 async function addSoundFiles(files, atFrame = null) {
   const list = [...(files || [])].filter(isAudioFile);
-  if (!list.length) return toast("Drop an audio file (WAV, MP3, FLAC, OGG, M4A).", true);
+  if (!list.length) return toast("请拖入音频文件（WAV、MP3、FLAC、OGG、M4A）。", true);
   let nextStart = Math.max(0, Math.round(Number.isFinite(atFrame) ? atFrame : state.playhead));
-  toast(list.length === 1 ? "Adding " + list[0].name + "." : "Adding " + list.length + " sound files…");
+  toast(list.length === 1 ? "正在添加" + list[0].name + "." : "正在添加" + list.length + "个音频文件…");
   try {
     let lastSound = null;
     for (const file of list) {
@@ -9417,8 +9484,8 @@ async function addSoundFiles(files, atFrame = null) {
       save();
       selectSound(lastSound.id);
       toast(list.length === 1
-        ? lastSound.name + " is on the timeline, on Sound " + (lastSound.lane + 2) + ". Drag it to move it, and its ends to trim it."
-        : "Added " + list.length + " sounds to the timeline.");
+        ? lastSound.name + "已加入时间线的音轨 " + (lastSound.lane + 2) + ". Drag it to move it, and its ends to trim it."
+        : "已添加" + list.length + "段音频到时间线。");
     }
   } catch (error) {
     toast(error.message, true);
@@ -9438,7 +9505,7 @@ function renderSoundPanel(panel, sound) {
   const name = document.createElement("input");
   name.className = "name-input";
   name.value = sound.name;
-  name.setAttribute("aria-label", "Sound name");
+  name.setAttribute("aria-label", "音频名称");
   name.dataset.key = "name";
   name.addEventListener("focus", () => checkpoint(), { once: true });
   name.addEventListener("input", () => {
@@ -9448,27 +9515,27 @@ function renderSoundPanel(panel, sound) {
   });
   const row = document.createElement("div");
   row.className = "head-row";
-  row.append(name, trashButton("Remove this sound from the timeline", () => removeSound(sound.id)));
+  row.append(name, trashButton("从时间线移除此音频", () => removeSound(sound.id)));
   const line = document.createElement("p");
   line.className = "status";
-  line.textContent = "Extra sound, " + (sound.frames / FPS).toFixed(1) + " s of " + sound.seconds.toFixed(1) + " s, from " + timecode(sound.start);
+  line.textContent = "附加音频，" + (sound.frames / FPS).toFixed(1) + "秒，共 " + sound.seconds.toFixed(1) + "秒，起点 " + timecode(sound.start);
   head.append(row, line);
   const volume = document.createElement("label");
   volume.className = "field";
   const volumeTitle = document.createElement("span");
-  volumeTitle.textContent = "Volume";
+  volumeTitle.textContent = "音量";
   volume.append(volumeTitle);
   const lanes = [...Array(SOUND_LANES).keys()].map((n) => [String(n), "Sound " + (n + 2)]);
-  const lane = choice("Lane", lanes, String(sound.lane || 0), (value) => {
+  const lane = choice("轨道", lanes, String(sound.lane || 0), (value) => {
     live().lane = Number(value);
     renderTimeline();
   });
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Drag the sound to move it, or drag an end to trim it.";
-  panel.replaceChildren(head, section("Sound", [
+  hint.textContent = "拖动音频可移动位置，拖动两端可裁剪。";
+  panel.replaceChildren(head, section("声音", [
     volume,
-    strengthSlider("Sound volume", sound.name + " volume", typeof sound.gain === "number" ? sound.gain : 1, [0, 2], 1, (v) => (live().gain = v)),
+    strengthSlider("Sound volume", sound.name + "音量", typeof sound.gain === "number" ? sound.gain : 1, [0, 2], 1, (v) => (live().gain = v)),
     lane,
     hint,
   ]), soundEnvelopePanel(sound));
@@ -9483,8 +9550,8 @@ function clipEnvelopePanel(item, take) {
   if (!take || !item) {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Volume curves are available when the clip has a rendered take.";
-    return section("Volume curve", [hint]);
+    hint.textContent = "片段有生成版本后可调整音量曲线。";
+    return section("音量曲线", [hint]);
   }
   return soundEnvelopePanel(clipEnvelope(item, take),
     () => state.project.timeline.find(row => row.id === item.id), row => clipEnvelope(row, take));
@@ -9494,7 +9561,7 @@ function renderAudioTrack(panel, track) {
   const head = document.createElement("div");
   head.className = "inspector-head";
   const title = document.createElement("h2");
-  title.textContent = trackName(track) + " · Track volume";
+  title.textContent = trackName(track) + " · 轨道音量";
   head.append(title);
   const fader = document.createElement("div");
   fader.className = "track-fader";
@@ -9503,8 +9570,8 @@ function renderAudioTrack(panel, track) {
   const db = Math.round(audioDb(trackRow(track)?.gain ?? 1) * 10) / 10;
   Object.assign(level, { type: "range", min: "-60", max: "6", step: "0.1", value: db });
   Object.assign(number, { type: "number", min: "-60", max: "6", step: "0.1", value: db });
-  level.setAttribute("aria-label", "Track fader in decibels");
-  number.setAttribute("aria-label", "Track level in decibels");
+  level.setAttribute("aria-label", "轨道推子（分贝）");
+  number.setAttribute("aria-label", "轨道电平（分贝）");
   let dragging = false;
   function adjust(value, duringDrag = false) {
     const row = editableTrack(track);
@@ -9527,8 +9594,8 @@ function renderAudioTrack(panel, track) {
   fader.append(level, number, unit);
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Track points stay at their timeline frames when you move clips.";
-  panel.replaceChildren(head, section("Track fader", [fader, hint]),
+  hint.textContent = "移动片段时，轨道关键帧保留在原时间线位置。";
+  panel.replaceChildren(head, section("轨道推子", [fader, hint]),
     soundEnvelopePanel(trackEnvelope(trackRow(track) || {}), () => editableTrack(track), trackEnvelope));
 }
 
@@ -9574,19 +9641,19 @@ function soundEnvelopePanel(sound, live = () => soundOf(sound.id), read = row =>
     row.append(sound.track
       ? number("Level (dB)", Number(audioDb(point.gain).toFixed(1)), -60, 6, v => update("gain", audioGain(v)), 0.1)
       : number("Level (%)", Math.round(point.gain * 100), 0, 100, (v) => update("gain", v / 100)),
-    trashButton("Remove gain point at source frame " + point.frame, () => edit((s) => s.gain_points.splice(i, 1))));
+    trashButton("移除音量关键帧，源帧号：" + point.frame, () => edit((s) => s.gain_points.splice(i, 1))));
     list.append(row);
   }
   const add = document.createElement("button");
   add.className = "quiet";
-  add.textContent = "Add point at playhead";
+  add.textContent = "在播放头位置添加关键帧";
   add.disabled = points.length >= 64;
   add.addEventListener("click", () => {
     const row = live();
     if (!row) return;
     const s = read(row);
     const position = Math.round(state.playhead - s.start);
-    if (position < 0 || position > s.frames) return toast("Place the playhead inside this sound first.");
+    if (position < 0 || position > s.frames) return toast("请先将播放头移到这段音频中。");
     if (addGainPoint(row, s, position / s.frames)) {
       renderTimeline();
       renderInspector();
@@ -9594,9 +9661,9 @@ function soundEnvelopePanel(sound, live = () => soundOf(sound.id), read = row =>
   });
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = sound.track ? "Alt/Option-click to add a point. Drag to adjust it. Right-click to remove it."
-    : "Click the curve or Alt/Option-click the waveform to add a point. Right-click a point to remove it. Drag the end handles to adjust fades.";
-  return section(sound.track ? "Track keyframes" : "Volume curve", [...(sound.track ? [] : [fades]), list, add, hint]);
+  hint.textContent = sound.track ? "按 Alt／Option 点击添加关键帧。拖动调整，右键移除。"
+    : "点击曲线，或按 Alt／Option 点击波形来添加关键帧。右键移除，拖动两端手柄调整淡入淡出。";
+  return section(sound.track ? "轨道关键帧" : "音量曲线", [...(sound.track ? [] : [fades]), list, add, hint]);
 }
 
 // Keeps each extra sound in step with the playhead while the cut plays, and silent otherwise.
@@ -9782,7 +9849,7 @@ function renderTimeline() {
     block.tabIndex = 0;
     block.setAttribute("role", "button");
     block.setAttribute("aria-pressed", String(item.id === state.item));
-    block.setAttribute("aria-label", clip.name + ", " + clipStatus(clip).text + ", at " + timecode(item.start) + " on the timeline");
+    block.setAttribute("aria-label", clip.name + ", " + clipStatus(clip).text + "，位置 " + timecode(item.start) + "（时间线）");
     block.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
@@ -9809,7 +9876,7 @@ function renderTimeline() {
     }
     const name = document.createElement("div");
     name.className = "name";
-    name.textContent = status === "stale" ? clip.name + ", source changed" : clip.name;
+    name.textContent = status === "stale" ? clip.name + "，来源已变化" : clip.name;
     if (speedOf(item) !== 1) {
       const rate = document.createElement("span");
       rate.className = "rate";
@@ -9819,7 +9886,7 @@ function renderTimeline() {
     if (gainOf(item) !== 1) {
       const level = document.createElement("span");
       level.className = "rate";
-      level.textContent = gainOf(item) === 0 ? " muted" : " vol " + Math.round(gainOf(item) * 100) + "%";
+      level.textContent = gainOf(item) === 0 ? "静音" : "音量 " + Math.round(gainOf(item) * 100) + "%";
       name.append(level);
     }
     block.append(film, name);
@@ -9831,10 +9898,10 @@ function renderTimeline() {
         const grade = document.createElement("div");
         const final = status === "final";
         grade.className = "grade " + (final ? "final" : "draft");
-        grade.textContent = final ? "Final" : status === "partial" ? "Partial" : "Draft";
-        grade.title = final ? "A final render"
-          : status === "partial" ? "Part of this clip is final and part is still a draft"
-          : "A draft. Finish this part or render a final when the shot is right.";
+        grade.textContent = final ? "成片" : status === "partial" ? "部分精修" : "草稿";
+        grade.title = final ? "已生成成片"
+          : status === "partial" ? "此片段只有一部分已精修"
+          : "当前是草稿。镜头满意后，可精修选段或重新生成成片。";
         block.append(grade);
       }
     }
@@ -9842,7 +9909,7 @@ function renderTimeline() {
       const mark = document.createElement("div");
       mark.className = "tr";
       mark.style.width = px(item.transition.frames) + "px";
-      mark.title = item.transition.type + ", " + item.transition.frames + " frames";
+      mark.title = item.transition.type + ", " + item.transition.frames + "帧";
       block.append(mark);
     }
     if (job && state.running === job) {
@@ -9864,7 +9931,7 @@ function renderTimeline() {
     wave.dataset.item = item.id;
     wave.tabIndex = 0;
     wave.setAttribute("role", "button");
-    wave.setAttribute("aria-label", "Clip audio for " + clip.name);
+    wave.setAttribute("aria-label", "片段音频 · " + clip.name);
     const editAudio = () => { selectClip(clip.id, item.id); showTab("timeline"); };
     wave.addEventListener("click", event => {
       if (!event.altKey && !event.target.closest(".sound-envelope")) editAudio();
@@ -9905,7 +9972,7 @@ function renderTimeline() {
     go.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
     if (space >= 170) {
       const label = document.createElement("span");
-      label.textContent = "Generate a bridge";
+      label.textContent = "生成桥接镜头";
       go.append(label);
     }
     go.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -9929,7 +9996,7 @@ function renderTimeline() {
     const why = found.kind === "jump"
       ? "Jump cut: " + (found.notes.join(", ") || "the same shot, not continuous") + ". Extend the first clip so the second continues from its last frame, or change the framing."
       : found.notes.join(", ") || found.kind;
-    mark.title = "Cut score " + found.score + " of 100, " + names + ". " + why;
+    mark.title = "剪接评分 " + found.score + "/100，" + names + ". " + why;
     mark.setAttribute("aria-label", mark.title);
     mark.addEventListener("pointerdown", (event) => event.stopPropagation());
     mark.addEventListener("click", () => {
@@ -9948,11 +10015,11 @@ function renderTimeline() {
     const mark = document.createElement("button");
     mark.className = "soft-mark drift-mark";
     mark.style.left = px(row.item.start + (itemEnd(row.item) - row.item.start) / 2) + "px";
-    mark.textContent = "Drift";
+    mark.textContent = "画面漂移";
     const amount = Math.round(Math.abs(found.drift.change) * 100);
     const first = state.project.timeline.find((item) => item.id === found.drift.root);
-    mark.title = clipOf(row.item.clip).name + " has drifted from " + (first ? clipOf(first.clip).name : "the take its shot began with")
-      + ": its picture is " + amount + "% " + (found.drift.change > 0 ? "harsher, which shows as shine and deeper lines on a face" : "softer")
+    mark.title = clipOf(row.item.clip).name + "已偏离" + (first ? clipOf(first.clip).name : "the take its shot began with")
+      + ": its picture is " + amount + "% " + (found.drift.change > 0 ? "更锐利，脸部油光和纹路更明显" : "更模糊")
       + ". Each extension adds to it on this model. Render these lines as a clip of their own from a first frame, or render the shot on a model that holds it.";
     mark.setAttribute("aria-label", mark.title);
     mark.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -9970,10 +10037,10 @@ function renderTimeline() {
     const mark = document.createElement("button");
     mark.className = "soft-mark";
     mark.style.left = px(row.item.start + (itemEnd(row.item) - row.item.start) / 2) + "px";
-    mark.textContent = "Soft";
+    mark.textContent = "清晰度偏低";
     const draft = row.take.quality === "draft";
-    mark.title = clipOf(row.item.clip).name + " is soft next to the rest of the cut: " + Math.round(found.part * 100) + "% of its fine detail. "
-      + (draft ? "It is a draft among finals: render a final." : "Its picture is smaller than the cut's, or blurred.");
+    mark.title = clipOf(row.item.clip).name + "相比其他片段不够清晰：" + Math.round(found.part * 100) + "%的细节清晰度。"
+      + (draft ? "此片段仍是草稿，请生成成片。" : "这一段的分辨率低于成片，或存在模糊。");
     mark.setAttribute("aria-label", mark.title);
     mark.addEventListener("pointerdown", (event) => event.stopPropagation());
     mark.addEventListener("click", () => {
@@ -10095,7 +10162,7 @@ function findings() {
     if (!item || activeTake(clipOf(item.clip))?.id !== row.take || row.kind === "arrives" || row.score >= CUT_FINE) continue;
     const at = itemEnd(item);
     found.push({ sev: row.score < CUT_BAD ? "bad" : "warn", badge: String(row.score), frame: at,
-      title: clipOf(item.clip).name + " does not arrive on the next clip", detail: row.notes.join(", "), act: jumpTo(item, at - 1) });
+      title: clipOf(item.clip).name + "未对齐下一镜头", detail: row.notes.join(", "), act: jumpTo(item, at - 1) });
   }
   for (const row of cutExtras.soundInside) {
     const item = state.project.timeline.find((i) => i.id === row.item);
@@ -10127,7 +10194,7 @@ function findings() {
     const item = state.project.timeline.find((i) => i.id === row.item);
     if (!item || row.kind !== "changes" || activeTake(clipOf(item.clip))?.id !== row.take) continue;
     found.push({ sev: "bad", badge: "Place", word: true, frame: row.at,
-      title: clipOf(item.clip).name + (row.since_shot ? " is not the place its shot began in" : " changes the place behind the person"),
+      title: clipOf(item.clip).name + (row.since_shot ? "背景与镜头起始画面不一致" : "人物背后的场景发生变化"),
       detail: [...row.notes, ...(row.since_shot ? ["or make the shot one longer clip instead of a chain"] : [])].join(", "),
       act: jumpTo(item, row.at) });
   }
@@ -10135,7 +10202,7 @@ function findings() {
     const row = cutScores.get(cut.key);
     if (!row || row.score === null || row.score >= CUT_FINE) continue;
     found.push({ sev: row.score < CUT_BAD ? "bad" : "warn", badge: String(row.score), frame: cut.after.start,
-      title: (row.kind === "jump" ? "Jump cut, " : "Cut, ") + clipOf(cut.before.clip).name + " to " + clipOf(cut.after.clip).name,
+      title: (row.kind === "jump" ? "跳切，" : "切换，") + clipOf(cut.before.clip).name + " to " + clipOf(cut.after.clip).name,
       detail: row.notes.join(", ") || row.kind, act: () => { jumpTo(cut.before, cut.after.start - 1)(); } });
   }
   for (const row of cutExtras.effects) {
@@ -10143,7 +10210,7 @@ function findings() {
     if (!effect || activeTake(effect)?.id !== row.take || row.score === null || row.score >= CUT_FINE) continue;
     const at = row.edge === "start" ? effect.start : effect.start + effect.frames;
     found.push({ sev: row.score < CUT_BAD ? "bad" : "warn", badge: String(row.score), frame: at,
-      title: (row.edge === "start" ? "Cut into " : "Cut out of ") + effect.name, detail: row.notes.join(", ") || row.kind,
+      title: (row.edge === "start" ? "切入" : "切出") + effect.name, detail: row.notes.join(", ") || row.kind,
       act: () => selectEffect(effect.id) });
   }
   for (const row of cutExtras.inside) {
@@ -10154,8 +10221,8 @@ function findings() {
     const still = { frozen: "Frozen", still: "Still" }[row.kind];
     const long = row.length ? (row.length / FPS).toFixed(row.length < FPS ? 2 : 1) + " s" : "";
     found.push({ sev: row.kind === "still" ? "warn" : "bad", badge: still || String(row.score), word: Boolean(still), frame: at,
-      title: still ? name + (row.kind === "frozen" ? " stops on one frame" : " barely moves")
-        : name + (row.kind === "fade" ? " fades inside its take" : " cuts inside its take"),
+      title: still ? name + (row.kind === "frozen" ? "画面冻结在一帧" : "画面几乎不动")
+        : name + (row.kind === "fade" ? "版本内部发生淡变" : "版本内部发生切换"),
       detail: row.kind === "frozen" ? "Held for " + long + ", " + row.length + " frames. Trim before it or render another seed"
         : row.kind === "still" ? "For " + long + ". Fine if the shot should be still"
         : row.notes.join(", "), act: jumpTo(item, at) });
@@ -10165,12 +10232,12 @@ function findings() {
     if (!fine) continue;
     const name = clipOf(row.item.clip).name;
     if (fine.drift && fine.drift.drifted) {
-      found.push({ sev: "bad", badge: "Drift", word: true, frame: row.item.start, title: name + " has drifted",
+      found.push({ sev: "bad", badge: "Drift", word: true, frame: row.item.start, title: name + "画面出现漂移",
         detail: Math.round(Math.abs(fine.drift.change) * 100) + "% " + (fine.drift.change > 0 ? "harsher" : "softer") + " than where its shot began",
         act: jumpTo(row.item, row.item.start) });
     }
     if (fine.soft) {
-      found.push({ sev: "warn", badge: "Soft", word: true, frame: row.item.start, title: name + " is soft",
+      found.push({ sev: "warn", badge: "Soft", word: true, frame: row.item.start, title: name + "画面不够清晰",
         detail: Math.round(fine.part * 100) + "% of the cut's detail" + (row.take.quality === "draft" ? ", a draft among finals" : ""),
         act: jumpTo(row.item, row.item.start) });
     }
@@ -10179,7 +10246,7 @@ function findings() {
     const mean = ratingMean(rating);
     if (mean === null || mean >= RATING_LOOK) continue;
     const low = (rating.rows || []).filter((r) => !r.error).sort((a, b) => a.part - b.part)[0];
-    found.push({ sev: "warn", badge: mean + "%", frame: rating.from, title: "Rated " + timecode(rating.from) + " to " + timecode(rating.to),
+    found.push({ sev: "warn", badge: mean + "%", frame: rating.from, title: "已评分 " + timecode(rating.from) + " to " + timecode(rating.to),
       detail: (low ? "Lowest: " + low.title + ", " + Math.round(low.part * 100) + "%. " : "") + "Rated " + String(rating.at || "").replace("T", " ").slice(0, 16),
       act: () => { seek(rating.from); renderAll(); } });
   }
@@ -10205,12 +10272,12 @@ function renderChecks() {
   const parts = [];
   if (bad) parts.push(bad + " to fix");
   if (warn) parts.push(warn + " to check");
-  chip.textContent = parts.length ? parts.join(", ") + (checked() ? "" : ", checking") : checked() ? "Checks clear" : "Checking";
-  chip.title = found.length ? "What the checks found in this cut" : "Cuts, their sound and movement, bridges, soft clips, drift and takes that stop moving are checked as clips render";
-  $("checksSummary").textContent = found.length ? found.length + " found" : "";
+  chip.textContent = parts.length ? parts.join(", ") + (checked() ? "" : "，正在检查") : checked() ? "未发现问题" : "正在检查";
+  chip.title = found.length ? "剪辑检查结果" : "生成后将检查剪接、声音、运动、桥接、清晰度、漂移和冻结画面";
+  $("checksSummary").textContent = found.length ? found.length + "项发现" : "";
   if (!$("checksPanel").matches(":popover-open")) return;
   $("checksList").replaceChildren(...(found.length ? found.map(checkRow) : [Object.assign(document.createElement("p"), {
-    className: "checks-empty", textContent: checked() ? "Nothing to look at. Every rendered cut scores well and no take stops, drifts or goes soft." : "The cut is still being measured." })]));
+    className: "checks-empty", textContent: checked() ? "已生成的剪接未发现冻结、漂移或清晰度问题。" : "正在分析剪辑。" })]));
 }
 
 function checkRow(f) {
@@ -10250,10 +10317,10 @@ function stillMarks(item, row, at) {
   const mark = document.createElement("button");
   mark.className = "soft-mark still-mark" + (frozen ? " frozen" : "");
   mark.style.left = px(at + shown / 2) + "px";
-  mark.textContent = frozen ? "Frozen" : "Still";
+  mark.textContent = frozen ? "冻结" : "近乎静止";
   mark.title = clipOf(item.clip).name + (frozen
-    ? ": the picture stops for " + seconds + " s, the same frame held. Trim the clip to end before it, or render it again with another seed."
-    : ": almost nothing moves for " + seconds + " s. If it should move, render it again with another seed, or trim it shorter.");
+    ? "：画面冻结" + seconds + "秒。可将片段裁到冻结前，或换一个种子重新生成。"
+    : "：画面近乎静止" + seconds + "秒。如果这里需要动作，可换一个种子重新生成，或缩短片段。");
   mark.setAttribute("aria-label", mark.title);
   mark.addEventListener("pointerdown", (event) => event.stopPropagation());
   mark.addEventListener("click", () => {
@@ -10423,7 +10490,7 @@ function addEffect() {
   effects.push(effect);
   save();
   selectEffect(effect.id);
-  toast("Added a VFX clip. It draws a title over the picture below: edit its code in the panel.");
+  toast("已添加视效片段，在画面上绘制标题。可在面板中编辑代码。");
 }
 
 function removeEffect(id) {
@@ -10434,7 +10501,7 @@ function removeEffect(id) {
   state.effect = null;
   save();
   renderAll();
-  toast("Removed " + effect.name + " from the VFX lane.", false, undoAction);
+  toast("已移除" + effect.name + "（视效轨）。", false, undoAction);
 }
 
 function renderEffects() {
@@ -10449,7 +10516,7 @@ function renderEffects() {
     block.tabIndex = 0;
     block.setAttribute("role", "button");
     const what = { todo: "not rendered", stale: "out of date", bad: "has an error", busy: "rendering", "": "rendered" }[status];
-    block.setAttribute("aria-label", effect.name + ", VFX clip, " + what + ", at " + timecode(effect.start));
+    block.setAttribute("aria-label", effect.name + "，视效片段，" + what + "，位置 " + timecode(effect.start));
     block.title = effect.name + ": " + what;
     const name = document.createElement("div");
     name.className = "name";
@@ -10542,16 +10609,16 @@ function showEffectProgress() {
     }
     const note = block.querySelector(".fx-note");
     if (note) note.textContent = percent + "%" + time;
-    block.title = job.name + ": rendering, frame " + job.done + " of " + job.total + time;
+    block.title = job.name + "：正在渲染，帧号 " + job.done + " of " + job.total + time;
   }
   const label = document.querySelector("#inspBody .row button.primary");
-  if (label && state.effect === job.id) label.textContent = "Rendering " + job.done + " of " + job.total + time;
+  if (label && state.effect === job.id) label.textContent = "正在渲染 " + job.done + " of " + job.total + time;
   document.title = percent + "% " + job.name + " · " + job.title;
 }
 
 // A VFX render runs in this page. Closing or reloading it would throw the render away, so the browser asks first.
 window.addEventListener("beforeunload", (event) => {
-  if (!fx.rendering) return;
+  if (!fx.rendering && !unsaved()) return;
   event.preventDefault();
   event.returnValue = "";
 });
@@ -10564,7 +10631,7 @@ async function effectInputs(effect) {
     const url = viewUrl(asset.file, asset.subfolder);
     if (!inputBlobs.has(url)) {
       inputBlobs.set(url, fetch(url).then((reply) => {
-        if (!reply.ok) throw new Error("The input " + name + " (" + asset.file + ") could not be read.");
+        if (!reply.ok) throw new Error("输入 " + name + " (" + asset.file + "）无法读取。");
         return reply.blob();
       }));
     }
@@ -10629,7 +10696,7 @@ function showEffectError() {
   if (!box) return;
   const error = fx.error && fx.error.id === state.effect ? fx.error : null;
   box.hidden = !error;
-  box.textContent = error ? (error.line ? "Line " + error.line + ": " : "") + error.message : "";
+  box.textContent = error ? (error.line ? "第 " + error.line + ": " : "") + error.message : "";
 }
 
 // Draws the VFX clip under the playhead into the viewer, live, from its code. Calls made while one frame is being
@@ -10761,7 +10828,7 @@ function renderEffectControls() {
   if (!rows.length) {
     const none = document.createElement("p");
     none.className = "hint";
-    none.textContent = "The code declares no controls. Export a meta object with controls to get sliders here.";
+    none.textContent = "代码没有定义控件。导出带 controls 的 meta 对象后，可在此显示滑块等控件。";
     rows.push(none);
   }
   box.replaceChildren(...rows);
@@ -10773,7 +10840,7 @@ function renderEffect(panel, effect) {
   state_.className = "fx-state";
   state_.id = "fxState";
   const seconds = (effect.frames / FPS).toFixed(2).replace(/\.?0+$/, "");
-  state_.textContent = "On the VFX lane at " + timecode(effect.start) + ", " + seconds + " s. "
+  state_.textContent = "位于视效轨 · " + timecode(effect.start) + ", " + seconds + " s. "
     + ({ todo: "Not rendered: the export leaves it out until it is.", stale: "Out of date: it or the picture below changed since its render.",
       bad: "Its code has an error.", busy: "Rendering.", "": "Rendered." }[status]);
 
@@ -10781,7 +10848,7 @@ function renderEffect(panel, effect) {
   code.className = "code";
   code.spellcheck = false;
   code.value = effect.source;
-  code.setAttribute("aria-label", "The code that draws this clip");
+  code.setAttribute("aria-label", "用于绘制此视效片段的代码");
   code.addEventListener("focus", () => checkpoint(), { once: true });
   let wait = null;
   code.addEventListener("input", () => {
@@ -10810,23 +10877,23 @@ function renderEffect(panel, effect) {
   actions.className = "row";
   const go = document.createElement("button");
   go.className = "primary";
-  go.textContent = fx.rendering?.id === effect.id ? "Rendering " + fx.rendering.done + " of " + fx.rendering.total : "Render";
+  go.textContent = fx.rendering?.id === effect.id ? "正在渲染 " + fx.rendering.done + " of " + fx.rendering.total : "渲染";
   go.disabled = Boolean(fx.rendering);
-  go.title = "Draw every frame over the picture below and keep the result as this clip's take";
+  go.title = "逐帧绘制到下方画面上，并保存为此视效片段的版本";
   go.addEventListener("click", () => renderEffectTake(effect.id));
   const drop = document.createElement("button");
   drop.className = "quiet";
-  drop.textContent = "Remove";
+  drop.textContent = "移除";
   drop.addEventListener("click", () => removeEffect(effect.id));
   actions.append(go, drop);
 
   panel.replaceChildren(
-    section("VFX clip", [field("Name", effect.name, (v) => { effect.name = v || "VFX"; renderEffects(); }), state_]),
-    section("Controls", [controls]),
-    ...(Object.keys(effect.inputs || {}).length ? [section("Pictures it can draw", [Object.assign(document.createElement("p"), {
+    section("视效片段", [field("名称", effect.name, (v) => { effect.name = v || "VFX"; renderEffects(); }), state_]),
+    section("控件", [controls]),
+    ...(Object.keys(effect.inputs || {}).length ? [section("可用于绘制的图片", [Object.assign(document.createElement("p"), {
       className: "hint", textContent: Object.entries(effect.inputs).map(([name, asset]) => "env.inputs." + name + ": " + asset.file).join("\n"),
       style: "white-space: pre-wrap" })])] : []),
-    section("Code", [code, error]),
+    section("代码", [code, error]),
     actions,
   );
   renderEffectControls();
@@ -10848,7 +10915,7 @@ async function exactBelow(frame, w, h, work) {
     fxSource.src = url;
     await new Promise((resolve, reject) => {
       fxSource.addEventListener("loadeddata", resolve, { once: true });
-      fxSource.addEventListener("error", () => reject(new Error("could not read the clip below")), { once: true });
+      fxSource.addEventListener("error", () => reject(new Error("无法读取下方的片段")), { once: true });
     });
   }
   const seconds = sourceSeconds(item, frame) + 0.5 / FPS;      // the middle of the frame, clear of rounding
@@ -10873,7 +10940,7 @@ async function renderEffectTake(id, claimed = null) {
   const path = "/project/" + encodeURIComponent(folder) + "/effect/" + encodeURIComponent(id);
   try {
     for (let tries = 0; unsaved() && tries < 60; tries++) await new Promise((r) => setTimeout(r, 150));
-    if (unsaved()) throw new Error("The project is still saving. Try again in a moment.");
+    if (unsaved()) throw new Error("项目正在保存，请稍后重试。");
     const [w, h] = renderSize();
     await runtime.load({ source: effect.source, width: w, height: h, fps: FPS, frames: effect.frames, params: effect.params || {},
       inputs: await effectInputs(effect), data: effect.data ?? null });
@@ -10883,8 +10950,8 @@ async function renderEffectTake(id, claimed = null) {
     let batch = [];
     const send = async () => {
       if (!batch.length) return;
-      const response = await fetch("/h3take/api" + path + "/frames?job=" + job, { method: "POST", body: new Blob(batch) });
-      if (!response.ok) throw new Error((await response.text()) || "The server refused the frames.");
+      const response = await fetch(serverURL("/h3take/api" + path + "/frames?job=" + job), { method: "POST", body: new Blob(batch) });
+      if (!response.ok) throw new Error((await response.text()) || "服务器拒绝接收这些帧。");
       batch = [];
     };
     for (let k = 0; k < effect.frames; k++) {
@@ -10902,10 +10969,10 @@ async function renderEffectTake(id, claimed = null) {
     await send();
     const result = await postJson(path + "/take", { job });
     if (folder === state.folder && !unsaved()) adopt(result.project);
-    toast(effect.name + " is rendered.");
+    toast(effect.name + "渲染已完成。");
   } catch (error) {
     fx.error = { id, message: error.message || String(error), line: error.line ?? null };
-    toast("The VFX render stopped: " + (error.message || error), true);
+    toast("视效渲染已停止：" + (error.message || error), true);
     if (claimed) {
       // An agent asked for this render: tell it why it failed, on the clip.
       const text = (error.line ? "Line " + error.line + ": " : "") + (error.message || String(error));
@@ -14002,7 +14069,9 @@ function syncJobs() {
 }
 
 function connect() {
-  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?clientId=" + clientId);
+  const address = new URL(serverURL("/ws?clientId=" + encodeURIComponent(clientId)));
+  address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(address);
   socket.binaryType = "arraybuffer";
   socket.onclose = () => setTimeout(connect, 2000);
   // Anything missed while the connection was down is in the project.
@@ -14068,7 +14137,7 @@ function onMessage({ type, data }) {
   if (type === "executing" && data.node) {
     const vosr = job.upscaler === "vosr2" && { "31": "Loading VOSR2", "19": "Upscaling frames" }[data.node];
     job.node = String(data.node);
-    job.stage = vosr || stageForNode(data.node) || job.stage;
+    job.stage = vosr || localizedStageForNode(data.node) || job.stage;
     if (!isSteppedNode(data.node)) job.max = 0;
     showFrame();
     refreshMotionLive(job);
@@ -14076,7 +14145,7 @@ function onMessage({ type, data }) {
     if (data.node) job.node = String(data.node);
     job.step = data.value;
     job.max = data.max;
-    job.stage = type === "h3take_upscale_frame" ? "Upscaling frames" : stageForNode(data.node);
+    job.stage = type === "h3take_upscale_frame" ? "正在放大画面" : localizedStageForNode(data.node);
     job.progress = data.value / data.max;
     updateQueue();
     const bar = document.querySelector(".block.rendering .bar");
@@ -14369,7 +14438,7 @@ async function start() {
   const entry = new URLSearchParams(location.search);
   remembered = entry.get("project") || remembered;
   const projects = await refreshProjects(remembered);
-  if (!projects.length) await createProject("First scene");
+  if (!projects.length) await createProject("第一个场景");
   else await openProject(projects.includes(remembered) ? remembered : projects[0]);
   $("spritesMode").disabled = false;
   if (entry.get("workspace") === "sprites") spritesRoom.openClip(null);
@@ -14405,7 +14474,7 @@ async function firstRun() {
   const report = await loadSetup();
   if (!report) return;
   if (setupRunning()) watchSetup();
-  if ((report.missing.length && !canRender()) || setupRunning()) openSetup();
+  if (new URLSearchParams(location.search).get("embed") !== "ahab" && ((report.missing.length && !canRender()) || setupRunning())) openSetup();
   renderInspector();
 }
 
@@ -14430,8 +14499,8 @@ function watchSetup() {
     // ComfyUI lists the new files now: the Model menu and the Project tab say what renders.
     await refreshProjects(state.folder);
     renderInspector();
-    if (now === "done") toast(setup.report?.ready ? "The models are in. You can render now." : "The download is done.");
-    else if (now === "failed") toast("The model download stopped: " + (setupJob()?.error || "it failed") + ".", true);
+    if (now === "done") toast(setup.report?.ready ? "模型已就绪，可以开始渲染。" : "下载完成。");
+    else if (now === "failed") toast("模型下载已停止。原因是 " + (setupJob()?.error || "it failed") + ".", true);
   }, 1000);
 }
 
@@ -14454,8 +14523,8 @@ function drawSetup() {
   const rows = new Map((job?.files || []).map((row) => [row.id, row]));
   const missing = report.files.filter((f) => report.missing.includes(f.id));
   const lead = $("setupLead");
-  if (running) lead.textContent = "Downloading the files " + report.profile + " needs, from Hugging Face into ComfyUI's models folders. You can close this: it carries on.";
-  else if (!report.missing.length) lead.textContent = report.ready ? "Every file " + report.profile + " needs is in place. You can render." : "Nothing is left to download.";
+  if (running) lead.textContent = "正在从 Hugging Face 下载 " + report.profile + " 所需模型。关闭此窗口后下载仍会继续。";
+  else if (!report.missing.length) lead.textContent = report.ready ? report.profile + " 的模型已就绪，可以开始渲染。" : "所需文件已下载。";
   else lead.innerHTML = "H3 Editor renders with <b></b>. These files are not in this ComfyUI yet. <b>Download</b> fetches them from Hugging Face, " +
     "puts each one in its folder under ComfyUI's models and checks it against the file published there. A file already in place is left as it is.";
   if (!running && report.missing.length) lead.querySelector("b").textContent = report.profile;
@@ -14489,9 +14558,9 @@ function drawSetup() {
       if (live.error) say.textContent += ": " + live.error;
       say.classList.toggle("bad", live.state === "failed");
       say.classList.toggle("good", live.state === "done" || live.state === "skipped");
-    } else if (file.page) say.textContent = "Get it from its page";
-    else if (file.partial) say.textContent = gb(file.partial) + " already here: carries on from there";
-    else say.textContent = file.for === "final" ? "For finals" : "Needed to render";
+    } else if (file.page) say.textContent = "前往文件页面下载";
+    else if (file.partial) say.textContent = gb(file.partial) + " 已下载，可继续";
+    else say.textContent = file.for === "final" ? "成片所需" : "渲染所需";
     row.append(name, size, say);
     if (live && live.state !== "waiting" && live.state !== "not started") {
       const bar = document.createElement("div");
@@ -14544,14 +14613,14 @@ function drawSetup() {
   } else if (job?.state === "failed" && !running) {
     result.textContent = job.error + ".";
     result.classList.add("bad");
-  } else if (job?.state === "done" && report.ready) result.textContent = "Done. Close this and render your first clip.";
+  } else if (job?.state === "done" && report.ready) result.textContent = "下载完成，可以关闭此窗口并渲染镜头。";
   const go = $("setupGo");
   const left = setupLeft(report);
   go.hidden = running;
   go.disabled = !!report.short?.length;
-  go.textContent = !missing.length ? "Close" : job?.state === "stopped" || job?.state === "failed" ? "Download the rest, " + gb(left) : "Download " + gb(left);
+  go.textContent = !missing.length ? "关闭" : job?.state === "stopped" || job?.state === "failed" ? "继续下载 " + gb(left) : "下载 " + gb(left);
   $("setupStop").hidden = !running;
-  $("setupClose").textContent = running ? "Hide" : missing.length ? "Not now" : "Close";
+  $("setupClose").textContent = running ? "隐藏" : missing.length ? "稍后再说" : "关闭";
 }
 
 $("setupClose").addEventListener("click", () => $("setup").close());
@@ -14587,7 +14656,7 @@ function setupButton() {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "quiet small setup-open";
-  button.textContent = setupRunning() ? "Downloading the models" : report.ready ? "Get the rest of the models, " + gb(setupLeft(report)) : "Get the models, " + gb(setupLeft(report));
+  button.textContent = setupRunning() ? "正在下载模型" : report.ready ? "下载其余模型 · " + gb(setupLeft(report)) : "下载模型 · " + gb(setupLeft(report));
   button.addEventListener("click", openSetup);
   return [button];
 }
@@ -14600,7 +14669,7 @@ $("newProject").addEventListener("click", () => {
   formatOptions($("creatorFormat"), "16:9");
   $("creatorRatioField").hidden = true;
   $("creatorRatio").value = "5:4";
-  hint.textContent = "Its name becomes its folder in ComfyUI's output folder. The format can be changed later.";
+  hint.textContent = "项目名也会用作 ComfyUI 输出目录中的文件夹名。生成设置可稍后修改。";
   hint.classList.remove("bad");
   $("creatorGo").disabled = false;
   $("creator").showModal();
@@ -14619,8 +14688,8 @@ $("creatorForm").addEventListener("submit", async (event) => {
     hint.classList.add("bad");
     $("creatorName").focus();
   };
-  if (!/[A-Za-z0-9]/.test(name)) return bad("Give it a name with letters or numbers.");
-  const folder = name.replace(/[^A-Za-z0-9 _-]/g, "").trim().replaceAll(" ", "_").slice(0, 64);
+  if (!/[\p{L}\p{N}]/u.test(name)) return bad("请输入包含字母、数字或中文的名称。");
+  const folder = Array.from(name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().replaceAll(" ", "_")).slice(0, 64).join("");
   if ((state.projects || []).some((known) => known.toLowerCase() === folder.toLowerCase())) return bad("There is already a project called " + folder.replaceAll("_", " ") + ". Pick another name.");
   $("creatorGo").disabled = true;
   try {
@@ -14639,7 +14708,7 @@ $("creatorForm").addEventListener("submit", async (event) => {
   $("creatorGo").disabled = false;
 });
 // A small dialog that asks for a name, or only for a yes. Resolves to the name, to true, or to null when it is closed.
-function ask({ title, label = "Name", value = null, note = "", confirm, danger = false }) {
+function ask({ title, label = "名称", value = null, note = "", confirm, danger = false }) {
   const dialog = $("asker");
   const input = $("askerInput");
   $("askerTitle").textContent = title;
@@ -14663,8 +14732,8 @@ function ask({ title, label = "Name", value = null, note = "", confirm, danger =
       event.preventDefault();
       if (value === null) return finish(true);
       const name = input.value.trim();
-      if (/[A-Za-z0-9]/.test(name)) return finish(name);
-      $("askerNote").textContent = "Give it a name with letters or numbers.";
+      if (/[\p{L}\p{N}]/u.test(name)) return finish(name);
+      $("askerNote").textContent = "请输入包含字母、数字或中文的名称。";
       $("askerNote").classList.add("bad");
       input.focus();
     }
@@ -14702,7 +14771,7 @@ $("projectStorage").addEventListener("click", () => {
   function updateControls() {
     const scope = all.checked ? "all" : "unused";
     $("storageImpact").hidden = !all.checked;
-    clear.textContent = all.checked ? "Clear all cached latents" : "Clear unused files";
+    clear.textContent = all.checked ? "清除全部潜变量缓存" : "清除闲置文件";
     clear.disabled = !report || report.rendering || !report[scope].files;
     all.disabled = unused.disabled = !report || !report.all.files;
   }
@@ -14714,7 +14783,7 @@ $("projectStorage").addEventListener("click", () => {
     updateControls();
     refresh.disabled = true;
     status.classList.remove("bad");
-    status.textContent = cleanup ? "Clearing cached latents…" : "Measuring cached latents…";
+    status.textContent = cleanup ? "正在清理潜变量缓存…" : "正在统计潜变量缓存…";
     try {
       await flush();
       if (!current()) return;
@@ -14735,9 +14804,9 @@ $("projectStorage").addEventListener("click", () => {
           status.classList.add("bad");
         }
       } else if (result.rendering) {
-        status.textContent = "Refresh after this project’s renders finish to clear cached latents.";
+        status.textContent = "请等当前项目渲染完成后刷新，再清理缓存。";
       } else {
-        status.textContent = !count ? "This project’s latent cache is empty."
+        status.textContent = !count ? "当前项目没有潜变量缓存。"
           : !result.unused.files ? "Every cached file is referenced by this project." : "Clearing the cache keeps your videos and exports.";
       }
     } catch (error) {
@@ -14766,7 +14835,7 @@ $("projectRename").addEventListener("click", async () => {
     const reply = await postJson("/project/" + state.folder + "/rename", { name, client_id: clientId });
     adopt(reply.project);
     await refreshProjects(state.folder);
-    toast("The project is now called " + name + ".");
+    toast("项目已重命名为 " + name);
   } catch (error) {
     toast(error.message, true);
   }
@@ -14778,11 +14847,11 @@ $("projectDuplicate").addEventListener("click", async () => {
   if (!name) return;
   try {
     await flush();
-    toast("Copying " + projectTitle() + ".");
+    toast("正在复制 " + projectTitle());
     const { folder } = await postJson("/project/" + state.folder + "/duplicate", { name, client_id: clientId });
     await refreshProjects(folder);
     await openProject(folder);
-    toast("This is " + name + ", a copy. The original is untouched.");
+    toast("项目副本已保存为 " + name);
   } catch (error) {
     toast(error.message, true);
   }
@@ -14809,8 +14878,8 @@ $("projectDownload").addEventListener("click", async () => {
   } catch (_) {}
   const levels = $("packerLevels");
   const result = $("packerResult");
-  $("packerTitle").textContent = "Download " + projectTitle();
-  result.textContent = "Measuring the project.";
+  $("packerTitle").textContent = "下载项目 · " + projectTitle();
+  result.textContent = "正在统计项目大小。";
   result.classList.remove("bad");
   levels.replaceChildren();
   $("packerGo").disabled = true;
@@ -14859,7 +14928,7 @@ $("projectDownload").addEventListener("click", async () => {
     try { localStorage.setItem("h3take.packLevel", keep); } catch (_) {}
     // The browser downloads it: the server makes the zip first, so a large project takes a moment to start.
     const link = document.createElement("a");
-    link.href = "/h3take/api/project/" + encodeURIComponent(state.folder) + "/archive?keep=" + keep;
+    link.href = serverURL("/h3take/api/project/" + encodeURIComponent(state.folder) + "/archive?keep=" + keep);
     link.download = "";
     document.body.append(link);
     link.click();
@@ -14884,31 +14953,31 @@ $("projectOpen").addEventListener("click", async () => {
   $("openerFile").textContent = file.name + ", " + sizeText(file.size);
   bar.classList.remove("working");
   fill.style.width = "0%";
-  result.textContent = "Uploading.";
+  result.textContent = "正在上传…";
   result.classList.remove("bad");
-  cancel.textContent = "Cancel";
+  cancel.textContent = "取消";
   dialog.showModal();
   const fail = (message) => {
     bar.classList.remove("working");
     result.textContent = message;
     result.classList.add("bad");
-    cancel.textContent = "Close";
+    cancel.textContent = "关闭";
     cancel.onclick = () => dialog.close();
   };
   // Sent as the body, as it is: the server writes it to disk as it arrives, whatever its size.
   const request = new XMLHttpRequest();
-  request.open("POST", "/h3take/api/projects/open?client=" + encodeURIComponent(clientId));
+  request.open("POST", serverURL("/h3take/api/projects/open?client=" + encodeURIComponent(clientId)));
   request.setRequestHeader("Content-Type", "application/zip");
   request.upload.onprogress = (event) => {
     if (!event.lengthComputable) return;
     const share = event.loaded / event.total;
     fill.style.width = Math.round(share * 100) + "%";
     bar.setAttribute("aria-valuenow", String(Math.round(share * 100)));
-    result.textContent = "Uploading, " + sizeText(event.loaded) + " of " + sizeText(event.total) + ".";
+    result.textContent = "正在上传 · " + sizeText(event.loaded) + " / " + sizeText(event.total);
   };
   request.upload.onload = () => {
     bar.classList.add("working");
-    result.textContent = "Unpacking the project.";
+    result.textContent = "正在解包项目。";
   };
   request.onerror = () => fail("The upload stopped. Is ComfyUI still running?");
   request.onload = async () => {
@@ -14916,7 +14985,7 @@ $("projectOpen").addEventListener("click", async () => {
     try { reply = JSON.parse(request.responseText); } catch (_) {}
     if (request.status !== 200) {
       const said = reply.error ? reply.error.charAt(0).toUpperCase() + reply.error.slice(1) + "." : "";
-      return fail(said || (request.status === 404 || request.status === 405 ? OLD_SERVER : "ComfyUI refused the zip (" + request.status + ")."));
+      return fail(said || (request.status === 404 || request.status === 405 ? OLD_SERVER : "ComfyUI 无法导入 ZIP（" + request.status + ")."));
     }
     dialog.close();
     await refreshProjects(reply.folder);
@@ -14945,7 +15014,7 @@ $("projectDelete").addEventListener("click", async () => {
     const { trash } = await api("/project/" + state.folder, { method: "DELETE" });
     const left = await refreshProjects(null);
     if (left.length) await openProject(left[0]);
-    else await createProject("First scene");
+    else await createProject("第一个场景");
     toast(title + " is in " + trash + ".");
   } catch (error) {
     toast(error.message, true);
@@ -15032,14 +15101,18 @@ if (castList) {
     void addCastFiles([...(event.dataTransfer?.files || [])]);
   });
 }
-$("close").addEventListener("click", () => window.parent.postMessage("h3-editor-close", location.origin));
+$("close").addEventListener("click", async () => {
+  const report = await window.h3EditorPrepareClose?.();
+  if (report?.ok === false) toast(report.message, true);
+  else window.parent.postMessage("h3-editor-close", location.origin);
+});
 let batchRendering = false;
 async function renderTimelineClips(quality) {
   if (batchRendering) return;
   const folder = state.folder;
   const waiting = sorted().map((i) => clipOf(i.clip)).filter((c, i, all) => c && c.kind !== "footage" && all.indexOf(c) === i
     && (quality === "draft" ? !c.takes.length : activeTake(c)?.quality !== "final"));
-  if (!waiting.length) return toast(quality === "draft" ? "Every clip on the timeline already has a render." : "Every generated clip on the timeline already shows a final.");
+  if (!waiting.length) return toast(quality === "draft" ? "时间线上的镜头都已渲染。" : "时间线上已生成的镜头都在显示成片。");
   const ready = waiting.filter((c) => (c.action.trim() || c.motion) && !jobFor(c.id));
   const blank = waiting.filter((c) => !c.action.trim() && !c.motion);
   batchRendering = true;
@@ -15067,7 +15140,7 @@ async function renderTimelineClips(quality) {
           if (fresh && !jobFor(fresh.id)) await renderClip(fresh, quality);
         }
       }
-    } else if (!blank.length) toast("Those clips are already queued or rendering.");
+    } else if (!blank.length) toast("这些镜头已在排队或渲染中。");
     if (blank.length) {
       toast((blank.length === 1 ? blank[0].name + " has" : blank.length + " clips have") + " nothing in What happens yet, so " + (blank.length === 1 ? "it was" : "they were") + " left out.", true);
     }
@@ -15083,7 +15156,7 @@ async function cancelRenders(quality = null) {
     await flush();
     if (folder !== state.folder) return;
     const result = await postJson("/project/" + folder + "/cancel", { all: true, quality, client_id: clientId });
-    if (!result.cancelled.length) return toast("No matching renders to cancel.");
+    if (!result.cancelled.length) return toast("没有可取消的渲染任务。");
     if (folder === state.folder) for (const id of result.cancelled) {
       const job = state.jobs.get(id);
       if (job) job.reported = true;
@@ -15126,7 +15199,7 @@ async function openExporter() {
     return;
   }
   if (!plan.clips) {
-    toast("There are no rendered clips on the timeline to export.", true);
+    toast("时间线上没有可导出的已渲染片段。", true);
     return;
   }
   const full = [plan.width, plan.height];
@@ -15140,7 +15213,7 @@ async function openExporter() {
   const scope = $("exporterSpan");
   $("exporterSpanRow").hidden = !span;
   scope.value = span ? "range" : "all";
-  if (span) scope.options[1].textContent = "Marked range, " + timecode(span.from) + " – " + timecode(span.to - 1);
+  if (span) scope.options[1].textContent = "已标记区间 " + timecode(span.from) + " – " + timecode(span.to - 1);
   scope.onchange = () => {
     const current = scope.value === "range" ? markedPlan : plan;
     const notes = [];
@@ -15163,7 +15236,7 @@ async function openExporter() {
   result.classList.remove("bad");
   $("exporterLink").hidden = true;
   go.disabled = false;
-  go.textContent = "Export";
+  go.textContent = "导出";
   dialog.showModal();
 }
 
@@ -15174,10 +15247,10 @@ async function runExport() {
   const download = $("exporterDownload").checked;
   try { localStorage.setItem("h3take.export.download", download ? "yes" : "no"); } catch (_) {}
   go.disabled = true;
-  go.textContent = "Exporting";
+  go.textContent = "正在导出";
   link.hidden = true;
   result.classList.remove("bad");
-  result.textContent = "Joining the clips. A long cut can take a minute or two.";
+  result.textContent = "正在合并片段。较长的视频可能需要一两分钟。";
   try {
     const made = await postJson("/project/" + state.folder + "/export", {
       scale: Number($("exporterScale").value), quality: $("exporterQuality").value, name: $("exporterName").value.trim(),
@@ -15186,7 +15259,7 @@ async function runExport() {
     link.href = viewUrl(made.filename, made.subfolder);
     link.setAttribute("download", made.filename);
     link.hidden = false;
-    link.textContent = download ? "Download again" : "Download";
+    link.textContent = download ? "重新下载" : "下载";
     result.textContent = "Saved " + made.filename + ", " + megabytes(made.bytes) + ", in " + made.subfolder + " of ComfyUI's output folder.";
     if (download) link.click();
   } catch (error) {
@@ -15194,7 +15267,7 @@ async function runExport() {
     result.textContent = error.message;
   }
   go.disabled = false;
-  go.textContent = "Export again";
+  go.textContent = "重新导出";
 }
 
 $("export").addEventListener("click", openExporter);
@@ -15431,7 +15504,7 @@ function applyViewerZoom() {
   const nativePct = Math.round(viewerZoom.scale * fit * 100);
   const reset = $("viewerZoomReset");
   if (reset) {
-    reset.textContent = viewerZoom.scale > 1 ? nativePct + "%" : "Fit";
+    reset.textContent = viewerZoom.scale > 1 ? nativePct + "%" : "适应窗口";
     reset.title = viewerZoom.scale > 1
       ? `${nativePct}% native · click to reset to Fit`
       : `Fit (${Math.round(fit * 100)}% native) · click for 100% (1:1)`;
@@ -15541,7 +15614,7 @@ $("compareVideo").addEventListener("seeked", () => {
 $("compareVideo").addEventListener("error", () => {
   if (!state.comparison) return;
   closeComparison();
-  toast("Could not load take B for comparison.", true);
+  toast("无法加载用于对比的版本 B。", true);
 });
 const viewerScreen = $("screen");
 viewerScreen.addEventListener("dragover", event => {
@@ -15619,7 +15692,7 @@ tlContent.addEventListener("drop", (event) => {
     if (footage.length) void importFootageFiles(footage, { place: true, start });
     if (audio.length) void addSoundFiles(audio, start);
     if (!footage.length && !audio.length) {
-      toast("Drop a video (MP4, MOV, WebM, MKV), picture (PNG, JPEG, WebP), or audio file onto the timeline.", true);
+      toast("请把视频（MP4、MOV、WebM、MKV）、图片（PNG、JPEG、WebP）或音频拖到时间线上。", true);
     }
     return;
   }
@@ -15893,17 +15966,17 @@ function fitNoteBox() {
 
 function startNote() {
   if (state.comparison) {
-    toast("Finish comparing takes before adding a frame note.", true);
+    toast("结束版本对比后即可添加帧备注。", true);
     return;
   }
   if (state.playing) setPlaying(false);
   const target = noteTarget();
   if (!target) {
-    toast("Stop on a rendered frame to write a note there.");
+    toast("暂停在已渲染的帧上即可添加备注。");
     return;
   }
   if (!frameRect()) {
-    toast("Wait for the picture to load, then press N again.");
+    toast("画面加载后再按 N。");
     return;
   }
   let range = null;
@@ -15938,7 +16011,7 @@ function setNoteTool(tool) {
   if (!noting.active) return;
   noting.active.tool = tool;
   for (const button of document.querySelectorAll("#noteTools button")) button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
-  $("noteHint").textContent = tool === "stroke" ? "Draw on the picture. Each stroke adds to the drawing."
+  $("noteHint").textContent = tool === "stroke" ? "可直接在画面上绘制标记。"
     : tool === "pin" ? "Click the picture to pin the spot." : "Drag a box on the picture, or click to pin a spot.";
 }
 
@@ -15972,7 +16045,7 @@ async function saveNote() {
   if (!writing) return;
   const text = $("noteText").value.trim();
   if (!text) {
-    $("noteHint").textContent = "Write what should change here, then press Enter.";
+    $("noteHint").textContent = "输入要修改的内容，然后按回车。";
     $("noteText").focus();
     return;
   }
@@ -15987,7 +16060,7 @@ async function saveNote() {
   renderInspector();
   renderBin();
   drawNotes();
-  toast("Note saved. Agents see it in the summary and with h3.py notes.");
+  toast("备注已保存，可通过 h3.py notes 查看。");
   const folder = state.folder;
   try {
     const blob = await still;
@@ -16040,7 +16113,7 @@ function removeNote(note) {
   renderInspector();
   renderBin();
   drawNotes();
-  toast("Deleted the note.", false, undoAction);
+  toast("备注已删除。", false, undoAction);
 }
 
 function showNoteInList(id) {
@@ -16080,14 +16153,14 @@ function notesSection() {
     jump.addEventListener("click", () => goToNote(note));
     const done = document.createElement("button");
     done.className = "quiet";
-    done.textContent = note.status === "resolved" ? "Reopen" : "Resolve";
+    done.textContent = note.status === "resolved" ? "重新打开" : "标为已处理";
     done.addEventListener("click", () => setNoteStatus(note, note.status === "resolved"));
     row.append(jump, done, trashButton("Delete this note", () => removeNote(note)));
     return row;
   });
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Stop on a frame and press N to write a note. Agents read them with h3.py notes, each with a picture of its frame.";
+  hint.textContent = "暂停在指定帧并按 N 添加备注。AI 可通过 h3.py notes 读取备注及对应画面。";
   return disclosure("Notes", true, open.length ? open.length + " open" : "", [...rows, hint], "note");
 }
 
@@ -16240,7 +16313,7 @@ const spritesRoom = installSprites({
   state, checkpoint, save() { save(); void flush(); }, toast, viewUrl, jobFor, uploadPicture, addCast: addCastMember, editCast: openPerson, inspectCast: (personId, idx = 0) => openCastLightbox(personId, idx),
   inspectImage(title, url) {
     const dialog = $("inputReview"), nav = $("inputReviewNav"), preview = $("inputReviewImage");
-    $("inputReviewTitle").textContent = title || "Preview";
+    $("inputReviewTitle").textContent = title || "预览";
     preview.alt = title || "";
     preview.src = url;
     nav.hidden = true;
@@ -16385,7 +16458,7 @@ const spritesRoom = installSprites({
     const folder = state.folder;
     await flush();
     if (folder !== state.folder) return;
-    const response = await fetch("/h3take/api/project/" + encodeURIComponent(folder) + "/sprite-atlas", {
+    const response = await fetch(serverURL("/h3take/api/project/" + encodeURIComponent(folder) + "/sprite-atlas"), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options),
     });
     if (!response.ok) throw new Error((await response.json()).error || "Could not export sprites");

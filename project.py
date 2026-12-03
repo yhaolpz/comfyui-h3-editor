@@ -1084,7 +1084,7 @@ def motion_status(available):
 
 def slug(name):
     """A safe folder name. Refuses anything that would leave the projects folder."""
-    cleaned = re.sub(r"[^A-Za-z0-9 _-]", "", str(name or "")).strip().replace(" ", "_")
+    cleaned = "".join(c for c in str(name or "") if c.isalnum() or c in " _-").strip().replace(" ", "_")
     if not cleaned:
         raise ValueError("a project needs a name with letters or numbers")
     return cleaned[:64]

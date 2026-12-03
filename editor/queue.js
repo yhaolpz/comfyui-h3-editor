@@ -5,11 +5,11 @@ const $ = (id) => document.getElementById(id);
 export function relativeTime(atSeconds, nowSeconds = Date.now() / 1000) {
   if (!atSeconds) return "";
   const delta = Math.max(0, Math.round(nowSeconds - atSeconds));
-  if (delta < 10) return "just now";
-  if (delta < 60) return delta + "s ago";
-  if (delta < 3600) return Math.floor(delta / 60) + "m ago";
-  if (delta < 86400) return Math.floor(delta / 3600) + "h ago";
-  return Math.floor(delta / 86400) + "d ago";
+  if (delta < 10) return "刚刚";
+  if (delta < 60) return delta + " 秒前";
+  if (delta < 3600) return Math.floor(delta / 60) + " 分钟前";
+  if (delta < 86400) return Math.floor(delta / 3600) + " 小时前";
+  return Math.floor(delta / 86400) + " 天前";
 }
 
 export function formatJobMeta(job, currentFolder = null) {
@@ -19,19 +19,19 @@ export function formatJobMeta(job, currentFolder = null) {
     return tags;
   }
   if (job.kind === "prop") {
-    tags.push("4 MP " + (job.quality || "prop"));
+    tags.push("4 MP 道具");
   } else if (job.kind === "sprite") {
-    tags.push(job.quality === "finish" || job.quality === "final" ? "Final sprite" : "Sprite draft");
+    tags.push(job.quality === "finish" || job.quality === "final" ? "精灵成片" : "精灵草稿");
     if (job.sprite?.direction) tags.push(job.sprite.direction);
   } else {
     const q = job.quality === "upscale"
-      ? (job.upscaler ? job.upscaler.toUpperCase() : "Upscale")
-      : job.quality === "finish" ? "Finish draft"
-      : job.quality === "final" ? "Final" : "Draft";
-    tags.push(job.part ? q + " · partial" : job.edit ? q + " · edit" : q);
+      ? (job.upscaler ? job.upscaler.toUpperCase() : "放大")
+      : job.quality === "finish" ? "草稿精修"
+      : job.quality === "final" ? "成片" : "草稿";
+    tags.push(job.part ? q + " · 局部" : job.edit ? q + " · 编辑" : q);
   }
   if (Array.isArray(job.size) && job.size.length === 2) tags.push(job.size[0] + "×" + job.size[1]);
-  if (job.frames && job.frames > 1) tags.push(job.frames + "f");
+  if (job.frames && job.frames > 1) tags.push(job.frames + " 帧");
   if (job.folder && currentFolder && job.folder !== currentFolder) {
     tags.push(job.project || job.folder);
   }
@@ -50,9 +50,9 @@ export function mergeQueueState(serverSnapshot, localJobs, runningJob, currentFo
     const isRunning = fallbackState === "running" || (runningJob && runningJob.id === item.id);
     return {
       ...item,
-      name: item.name || clip?.name || item.clip || "Render",
+      name: item.name || clip?.name || item.clip || "渲染",
       state: isRunning ? "running" : fallbackState,
-      stage: local?.stage || (isRunning ? "Running" : "Waiting in queue"),
+      stage: local?.stage || (isRunning ? "正在渲染" : "等待中"),
       step: local?.step || 0,
       max: local?.max || 0,
       progress: local?.progress || 0,
@@ -75,7 +75,7 @@ export function mergeQueueState(serverSnapshot, localJobs, runningJob, currentFo
       folder: currentFolder,
       project: null,
       clip: local.clip || null,
-      name: clip?.name || local.clip || "Clip",
+      name: clip?.name || local.clip || "镜头",
       quality: local.quality || "draft",
       size: local.size,
       frames: local.frames,
@@ -84,7 +84,7 @@ export function mergeQueueState(serverSnapshot, localJobs, runningJob, currentFo
       upscaler: local.upscaler,
       sprite: spriteCfg ? { direction: spriteCfg.direction, camera: spriteCfg.camera, motion: spriteCfg.animation || spriteCfg.motion || "run" } : null,
       state: runningJob && runningJob.id === id ? "running" : "queued",
-      stage: local.stage || (runningJob && runningJob.id === id ? "Running" : "Waiting in queue"),
+      stage: local.stage || (runningJob && runningJob.id === id ? "正在渲染" : "等待中"),
       step: local.step || 0,
       max: local.max || 0,
       progress: local.progress || 0,
@@ -118,8 +118,8 @@ export function summarizeQueue(merged) {
       pendingCount: 0,
       failedCount,
       activeProgress: 0,
-      label: failedCount ? "Queue · " + failedCount + " failed" : "Queue",
-      summary: "Idle",
+      label: failedCount ? "队列 · " + failedCount + " 项失败" : "队列",
+      summary: "空闲",
     };
   }
 
@@ -128,14 +128,14 @@ export function summarizeQueue(merged) {
     const pct = Math.round(activeProgress * 100);
     parts.push(merged.running[0].name + (pct > 0 ? " · " + pct + "%" : ""));
   } else if (pendingCount) {
-    parts.push(merged.pending[0].name + " · queued");
+    parts.push(merged.pending[0].name + " · 排队中");
   }
   const extra = total - 1;
-  if (extra > 0) parts.push("+" + extra + " queued");
+  if (extra > 0) parts.push("另有 " + extra + " 项排队");
 
   const sumParts = [];
-  if (runningCount) sumParts.push(runningCount + " running");
-  if (pendingCount) sumParts.push(pendingCount + " waiting");
+  if (runningCount) sumParts.push(runningCount + " 项运行中");
+  if (pendingCount) sumParts.push(pendingCount + " 项等待");
   return {
     busy: true,
     runningCount,
@@ -210,7 +210,7 @@ export function installQueue(editor) {
       await editor.afterQueueCancel(res?.cancelled || []);
       if (successToast) editor.toast(successToast);
     } catch (error) {
-      editor.toast(error.message || "Could not cancel render.", true);
+      editor.toast(error.message || "无法取消渲染。", true);
     } finally {
       busyCancel = false;
       render();
@@ -249,7 +249,7 @@ export function installQueue(editor) {
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "quiet";
-      openBtn.textContent = "Open";
+      openBtn.textContent = "打开";
       openBtn.onclick = () => {
         panel.hidePopover();
         editor.openJobClip(item.clip);
@@ -262,14 +262,14 @@ export function installQueue(editor) {
       stopBtn.type = "button";
       stopBtn.className = "quiet danger";
       stopBtn.disabled = busyCancel;
-      stopBtn.textContent = item.state === "running" ? "Stop" : "Remove";
-      stopBtn.title = item.state === "running" ? "Interrupt this active render" : "Remove from queue";
-      stopBtn.onclick = () => cancel({ id: item.id }, item.state === "running" ? "Render stopped." : "Removed from queue.");
+      stopBtn.textContent = item.state === "running" ? "停止" : "移出队列";
+      stopBtn.title = item.state === "running" ? "中断当前渲染" : "移出队列";
+      stopBtn.onclick = () => cancel({ id: item.id }, item.state === "running" ? "已停止渲染。" : "已移出队列。");
       actions.append(stopBtn);
     } else {
       const badge = document.createElement("span");
       badge.className = "queue-state-pill " + item.state;
-      badge.textContent = item.state === "done" ? "Done" : item.state === "failed" ? "Failed" : "Stopped";
+      badge.textContent = item.state === "done" ? "完成" : item.state === "failed" ? "失败" : "已停止";
       actions.append(badge);
     }
 
@@ -280,9 +280,9 @@ export function installQueue(editor) {
       const sub = document.createElement("div");
       sub.className = "queue-item-sub";
       const pct = Math.round((item.progress || 0) * 100);
-      const stepText = item.max ? ` · step ${item.step}/${item.max} (${pct}%)` : pct > 0 ? ` · ${pct}%` : "";
+      const stepText = item.max ? ` · 步数 ${item.step}/${item.max}（${pct}%）` : pct > 0 ? ` · ${pct}%` : "";
       const stageSpan = document.createElement("span");
-      stageSpan.textContent = (item.stage || "Running") + stepText;
+      stageSpan.textContent = (item.stage || "正在渲染") + stepText;
       sub.append(stageSpan);
       row.append(sub);
 
@@ -331,7 +331,7 @@ export function installQueue(editor) {
     if (!merged.running.length && !merged.pending.length) {
       const empty = document.createElement("p");
       empty.className = "queue-empty";
-      empty.textContent = "No active renders. Drafts, finals, sprites, and 4 MP props queued from H3 Editor appear here.";
+      empty.textContent = "暂无运行中的任务。由编辑器发起的草稿、成片、精灵和 4 MP 道具会显示在这里。";
       activeList.append(empty);
     } else {
       for (const item of merged.running) activeList.append(renderItem(item, false));
@@ -370,8 +370,8 @@ export function installQueue(editor) {
     }
   });
 
-  clearPendingBtn.onclick = () => cancel({ scope: "pending" }, "Cleared waiting renders.");
-  stopAllBtn.onclick = () => cancel({ scope: "all" }, "Stopped all renders.");
+  clearPendingBtn.onclick = () => cancel({ scope: "pending" }, "已清空等待队列。");
+  stopAllBtn.onclick = () => cancel({ scope: "all" }, "已停止所有渲染。");
   clearHistoryBtn.onclick = async () => {
     try {
       const res = await editor.clearQueueHistory();
@@ -379,7 +379,7 @@ export function installQueue(editor) {
       else snapshot.history = [];
       render();
     } catch (error) {
-      editor.toast(error.message || "Could not clear history.", true);
+      editor.toast(error.message || "无法清空历史记录。", true);
     }
   };
 

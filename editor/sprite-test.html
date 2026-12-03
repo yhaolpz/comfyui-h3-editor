@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Sprite test room · H3 Editor</title>
+    <title>精灵测试台 · H3 编辑器</title>
     <style>
       :root {
         color-scheme: dark;
@@ -99,56 +99,55 @@
   </head>
   <body>
     <header>
-      <h1>Sprite test room</h1>
+      <h1>精灵测试台</h1>
       <label class="file"
-        >Open PNG and JSON<input
+        >打开 PNG 和 JSON<input
           id="files"
           type="file"
           accept=".png,.json"
           multiple
-          aria-label="Open atlas PNG and JSON"
+          aria-label="打开图集的 PNG 和 JSON 文件"
       /></label>
     </header>
     <div class="controls">
       <label
-        >Motion
+        >动作
         <select id="motion"></select
       ></label>
       <label
-        >Facing
+        >朝向
         <select id="facing"></select
       ></label>
       <label
-        >Ground
+        >地面
         <select id="ground">
-          <option value="grid">Checkerboard</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
+          <option value="grid">棋盘格</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
         </select></label
       >
       <label
-        >Scale
+        >缩放
         <select id="scale">
-          <option value="1">1× · native</option>
+          <option value="1">1× · 原始大小</option>
           <option value="2">2×</option>
         </select></label
       >
-      <label><input type="checkbox" id="pivot" checked /> Show pivot</label>
+      <label><input type="checkbox" id="pivot" checked /> 显示锚点</label>
     </div>
     <canvas
       id="stage"
       tabindex="0"
       data-ground="grid"
-      aria-label="Movement preview. Use WASD, arrow keys, or hold a point on the ground."
+      aria-label="移动预览。可用 WASD、方向键，或按住地面上的一点。"
     ></canvas>
     <div class="controls">
-      <button id="play" type="button">Pause</button><button id="step" type="button">Next pose</button
+      <button id="play" type="button">暂停</button><button id="step" type="button">下一个姿势</button
       ><output id="frame"></output>
     </div>
     <p id="status" role="status"></p>
     <p class="instructions">
-      Click the ground and move with WASD or arrow keys, or press and hold a point. To test an exported
-      atlas, select its PNG and JSON together.
+      点击地面后用 WASD 或方向键移动，也可按住地面上的一点。测试导出的图集时，请同时选择对应的 PNG 和 JSON 文件。
     </p>
     <script id="bundled-atlas" type="application/json">
       null
@@ -159,6 +158,8 @@
       const stage = byId("stage"),
         ctx = stage.getContext("2d");
       const headings = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      const directionLabels = { N: "北（N）", NE: "东北（NE）", E: "东（E）", SE: "东南（SE）", S: "南（S）", SW: "西南（SW）", W: "西（W）", NW: "西北（NW）" };
+      const motionLabels = Object.freeze(Object.assign(Object.create(null), { idle: "待机", run: "奔跑", walk: "行走" }));
       const pressed = new Set();
       const keys = {
         w: "N",
@@ -222,10 +223,10 @@
             };
           }
         }
-        return { image, animations, name: "Calibration marker" };
+        return { image, animations, name: "校准标记" };
       }
       function options(select, values, choice) {
-        select.replaceChildren(...values.map((v) => new Option(v, v)));
+        select.replaceChildren(...values.map((v) => new Option(select.id === "facing" ? directionLabels[v] || v : motionLabels[v] || v, v)));
         select.value = values.includes(choice) ? choice : values[0];
       }
       function install(source) {
@@ -249,11 +250,11 @@
       }
       function describe() {
         byId("status").textContent = library.name;
-        byId("play").textContent = playing ? "Pause" : "Play";
+        byId("play").textContent = playing ? "暂停" : "播放";
       }
       function prepare(image, animations, name) {
         const moves = Object.create(null);
-        if (!animations || typeof animations !== "object") throw Error("The JSON has no animations.");
+        if (!animations || typeof animations !== "object") throw Error("JSON 中没有动画数据。");
         for (const [key, loop] of Object.entries(animations)) {
           const split = key.lastIndexOf("_"),
             action = key.slice(0, split),
@@ -277,11 +278,11 @@
             !Number.isFinite(loop.anchor?.x) ||
             !Number.isFinite(loop.anchor?.y)
           ) {
-            throw Error("Invalid frame bounds, timing or pivot in " + key + ".");
+            throw Error(key + " 的帧边界、时序或锚点无效。");
           }
           (moves[action] ||= Object.create(null))[d] = loop;
         }
-        if (!Object.keys(moves).length) throw Error("The atlas has no directional sprite loops.");
+        if (!Object.keys(moves).length) throw Error("图集中没有分朝向的精灵循环。");
         return { image, moves, name };
       }
       async function loadArt(src) {
@@ -297,7 +298,7 @@
         const png = files.find((f) => /\.png$/i.test(f.name)),
           json = files.find((f) => /\.json$/i.test(f.name));
         if (!png || !json || files.length !== 2) {
-          byId("status").textContent = "Choose one atlas PNG and its JSON together.";
+          byId("status").textContent = "请同时选择一张图集 PNG 及其对应的 JSON 文件。";
           return;
         }
         const url = URL.createObjectURL(png);
@@ -306,7 +307,7 @@
           const next = prepare(image, meta.animations, png.name);
           if (ticket === loading) install(next);
         } catch (error) {
-          if (ticket === loading) byId("status").textContent = "Could not open atlas. " + error.message;
+          if (ticket === loading) byId("status").textContent = "无法打开图集。" + error.message;
         } finally {
           URL.revokeObjectURL(url);
         }
@@ -411,8 +412,8 @@
             f.h * s,
           );
           byId("frame").value =
-            facing + " · Pose " + (n + 1) + " of " + loop.frames.length + " · " + loop.fps + " fps";
-        } else byId("frame").value = "No " + motion + " take facing " + facing;
+            directionLabels[facing] + " · 姿势 " + (n + 1) + "/" + loop.frames.length + " · " + loop.fps + " fps";
+        } else byId("frame").value = "没有朝向" + directionLabels[facing] + "的" + (motionLabels[motion] || motion) + "版本";
         if (byId("pivot").checked) {
           ctx.fillStyle = "#1b2025";
           ctx.fillRect(x - 7, y - 1, 15, 3);
@@ -434,7 +435,7 @@
           })
           .catch(() => {
             if (ticket === loading)
-              byId("status").textContent = "Open the extracted folder with sprites.png beside this page.";
+              byId("status").textContent = "请解压图集，并让 sprites.png 与此页面位于同一文件夹。";
           });
       }
       requestAnimationFrame(tick);

@@ -1,118 +1,118 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>H3 Editor</title>
-<link rel="stylesheet" href="/h3take/editor-files/editor.css?v=__VERSION__">
-<link rel="stylesheet" href="/h3take/editor-files/sprites.css?v=__VERSION__">
+<title>H3 编辑器</title>
+<link rel="stylesheet" href="./editor-files/editor.css?v=__VERSION__">
+<link rel="stylesheet" href="./editor-files/sprites.css?v=__VERSION__">
 </head>
 <body>
 <div class="app" id="app">
-  <button class="skip-timeline" id="skipTimeline">Skip to timeline</button>
+  <button class="skip-timeline" id="skipTimeline">跳到时间线</button>
   <header class="editor-header">
-    <div class="bar project-bar" role="group" aria-label="Project controls">
-      <h1 class="sr">H3 Editor</h1>
-      <button id="project" class="project-button" type="button" aria-label="Project" title="Open another project" aria-haspopup="listbox" aria-expanded="false" popovertarget="projectList"><span id="projectShot" class="project-shot empty"></span><span id="projectName" class="project-name"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
-      <div id="projectList" class="menu project-list" popover aria-label="Projects">
+    <div class="bar project-bar" role="group" aria-label="项目操作">
+      <h1 class="sr">H3 编辑器</h1>
+      <button id="project" class="project-button" type="button" aria-label="项目" title="打开其他项目" aria-haspopup="listbox" aria-expanded="false" popovertarget="projectList"><span id="projectShot" class="project-shot empty"></span><span id="projectName" class="project-name"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+      <div id="projectList" class="menu project-list" popover aria-label="项目列表">
         <div class="project-find">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg>
-          <input id="projectFind" type="text" role="combobox" aria-label="Find a project" aria-controls="projectRows" aria-expanded="true" aria-autocomplete="list" placeholder="Find a project" autocomplete="off" spellcheck="false">
+          <input id="projectFind" type="text" role="combobox" aria-label="搜索项目" aria-controls="projectRows" aria-expanded="true" aria-autocomplete="list" placeholder="搜索项目" autocomplete="off" spellcheck="false">
           <span id="projectCount" class="project-count"></span>
         </div>
-        <div id="projectRows" class="project-rows" role="listbox" aria-label="Projects, the open one first, then the last changed"></div>
+        <div id="projectRows" class="project-rows" role="listbox" aria-label="项目列表，当前项目置顶，其余按最近修改时间排序"></div>
       </div>
-      <button id="projectMore" class="tool" aria-label="Project actions" title="Project actions" aria-haspopup="menu" popovertarget="projectMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></svg></button>
-      <div id="projectMenu" class="menu" popover role="menu" aria-label="This project">
-        <button id="projectRename" role="menuitem"><b>Rename</b><span>Give this project another name</span></button>
-        <button id="projectDuplicate" role="menuitem"><b>Duplicate</b><span>A copy with its clips, takes and pictures, to try another cut</span></button>
-        <button id="projectDownload" role="menuitem"><b>Download as zip</b><span>Take this project to another machine, with its takes</span></button>
-        <button id="projectOpen" role="menuitem"><b>Open a project zip</b><span>Carry on with a project downloaded here or elsewhere</span></button>
-        <button id="projectStorage" role="menuitem"><b>Project storage</b><span>See how much space cached latents use and clear them</span></button>
-        <button id="projectDelete" role="menuitem"><b>Delete</b><span>Move this project to the trash folder</span></button>
+      <button id="projectMore" class="tool" aria-label="项目操作" title="项目操作" aria-haspopup="menu" popovertarget="projectMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></svg></button>
+      <div id="projectMenu" class="menu" popover role="menu" aria-label="当前项目">
+        <button id="projectRename" role="menuitem"><b>重命名</b><span>修改项目名称</span></button>
+        <button id="projectDuplicate" role="menuitem"><b>复制</b><span>复制片段、版本和图片，尝试不同的剪辑</span></button>
+        <button id="projectDownload" role="menuitem"><b>下载 ZIP</b><span>将项目及其版本迁移到另一台电脑</span></button>
+        <button id="projectOpen" role="menuitem"><b>打开项目 ZIP</b><span>继续编辑从本机或其他位置下载的项目</span></button>
+        <button id="projectStorage" role="menuitem"><b>项目存储</b><span>查看并清理潜变量缓存</span></button>
+        <button id="projectDelete" role="menuitem"><b>删除</b><span>将项目移到回收站</span></button>
       </div>
-      <button id="newProject" class="quiet">New project</button>
-      <span class="release" title="The version of H3 Editor this is">H3 Editor __RELEASE__</span>
+      <button id="newProject" class="quiet">新建项目</button>
+      <span class="release" title="H3 编辑器版本">H3 编辑器 __RELEASE__</span>
       <div class="spacer"></div>
-      <button id="shortcuts" class="tool tip-end" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts (?)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.3 10.5h.01M13.7 10.5h.01M17 10.5h.01M8.5 14h7"/></svg></button>
-      <button id="close" class="tool tip-end" aria-label="Back to the graph" data-tip="Back to the graph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
+      <button id="shortcuts" class="tool tip-end" aria-label="键盘快捷键" data-tip="键盘快捷键（?）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.3 10.5h.01M13.7 10.5h.01M17 10.5h.01M8.5 14h7"/></svg></button>
+      <button id="close" class="tool tip-end" aria-label="返回工作流画布" data-tip="返回工作流画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
     </div>
-    <div class="bar workspace-bar" role="group" aria-label="Workspace controls">
-      <nav class="workspace-switch" aria-label="Project workspace">
-        <button id="videoMode" aria-pressed="true">Video</button><button id="spritesMode" aria-pressed="false" disabled>Sprites</button>
+    <div class="bar workspace-bar" role="group" aria-label="工作区操作">
+      <nav class="workspace-switch" aria-label="项目工作区">
+        <button id="videoMode" aria-pressed="true">视频</button><button id="spritesMode" aria-pressed="false" disabled>精灵动画</button>
       </nav>
-      <a class="test-room-link" href="/h3take/editor-files/sprite-test.html" target="_blank" rel="noopener">Sprite test room<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12l8-8M5 4h7v7"/></svg></a>
+      <a class="test-room-link" href="./editor-files/sprite-test.html" target="_blank" rel="noopener">精灵测试台<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 12l8-8M5 4h7v7"/></svg></a>
       <div class="spacer"></div>
       <button id="checks" class="checks-chip" aria-haspopup="true" popovertarget="checksPanel" hidden></button>
-      <div id="checksPanel" class="menu checks-panel" popover aria-label="Checks">
-        <div class="checks-head"><h2>Checks</h2><span id="checksSummary" class="checks-summary"></span></div>
+      <div id="checksPanel" class="menu checks-panel" popover aria-label="画面检查">
+        <div class="checks-head"><h2>画面检查</h2><span id="checksSummary" class="checks-summary"></span></div>
         <div id="checksList" class="checks-list"></div>
-        <p class="checks-foot">Measured from the pictures as clips render: cuts, takes that cut, fade or stop inside, soft clips, drift, VFX edges and your ratings.</p>
+        <p class="checks-foot">渲染时检查画面，找出片段内部的切镜、淡变或停顿、画面模糊、漂移和特效边缘问题，并汇总你的评分。</p>
       </div>
-      <div id="contextMenu" class="menu context-menu" popover role="menu" aria-label="Actions" tabindex="-1"></div>
+      <div id="contextMenu" class="menu context-menu" popover role="menu" aria-label="操作" tabindex="-1"></div>
       <div id="queue" class="queue">
-        <button id="queueButton" class="quiet queue-trigger" type="button" aria-haspopup="true" aria-expanded="false" popovertarget="queuePanel" title="Open the H3 Editor render queue">
-          <span id="queueLabel">Queue</span>
+        <button id="queueButton" class="quiet queue-trigger" type="button" aria-haspopup="true" aria-expanded="false" popovertarget="queuePanel" title="打开 H3 编辑器的渲染队列">
+          <span id="queueLabel">队列</span>
           <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
           <i id="queueButtonBar" class="queue-trigger-bar" hidden aria-hidden="true"></i>
         </button>
-        <div id="queuePanel" class="menu queue-panel" popover aria-label="Render queue">
+        <div id="queuePanel" class="menu queue-panel" popover aria-label="渲染队列">
           <div class="queue-head">
             <div>
-              <h2>Render queue</h2>
-              <span id="queueSummary" class="queue-summary">Idle</span>
+              <h2>渲染队列</h2>
+              <span id="queueSummary" class="queue-summary">空闲</span>
             </div>
             <div class="queue-head-actions">
-              <button id="queueClearPending" class="quiet" type="button" disabled>Clear waiting</button>
-              <button id="queueStopAll" class="quiet danger" type="button" disabled>Stop all</button>
+              <button id="queueClearPending" class="quiet" type="button" disabled>清空待执行任务</button>
+              <button id="queueStopAll" class="quiet danger" type="button" disabled>全部停止</button>
             </div>
           </div>
           <div id="queueActive" class="queue-list" aria-live="polite"></div>
           <div id="queueHistoryWrap" class="queue-history-wrap" hidden>
             <div class="queue-subhead">
-              <span>Recent</span>
-              <button id="queueClearHistory" class="quiet" type="button">Clear</button>
+              <span>最近任务</span>
+              <button id="queueClearHistory" class="quiet" type="button">清空</button>
             </div>
             <div id="queueHistory" class="queue-list"></div>
           </div>
         </div>
       </div>
       <span class="bar-sep workspace-actions-sep" aria-hidden="true"></span>
-      <div class="workspace-actions" role="group" aria-label="Render and export">
-        <button id="renderMenuButton" class="quiet menu-button" aria-haspopup="menu" popovertarget="renderMenu">Render<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
-        <div id="renderMenu" class="menu" popover role="menu" aria-label="Batch renders">
-          <button id="renderAll" role="menuitem"><b>Render all drafts</b><span>Timeline clips that have no take yet</span></button>
-          <button id="renderFinals" role="menuitem"><b>Render all finals</b><span>Timeline clips whose selected take is not a final</span></button>
-          <button id="cancelFinals" role="menuitem" disabled><b>Cancel all finals</b><span>Stop queued and running finals in this project</span></button>
-          <button id="cancelRenders" role="menuitem" disabled><b>Cancel all renders</b><span>Stop queued and running renders in this project</span></button>
+      <div class="workspace-actions" role="group" aria-label="渲染与导出">
+        <button id="renderMenuButton" class="quiet menu-button" aria-haspopup="menu" popovertarget="renderMenu">渲染<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+        <div id="renderMenu" class="menu" popover role="menu" aria-label="批量渲染">
+          <button id="renderAll" role="menuitem"><b>渲染所有草稿</b><span>时间线上还没有生成版本的片段</span></button>
+          <button id="renderFinals" role="menuitem"><b>渲染所有成片</b><span>时间线上当前版本还不是成片的片段</span></button>
+          <button id="cancelFinals" role="menuitem" disabled><b>取消所有成片渲染</b><span>停止此项目所有排队和正在渲染的成片</span></button>
+          <button id="cancelRenders" role="menuitem" disabled><b>取消所有渲染</b><span>停止此项目所有排队和正在执行的渲染</span></button>
         </div>
-        <button id="export" class="primary">Export</button>
+        <button id="export" class="primary">导出</button>
       </div>
     </div>
   </header>
 
   <main class="work" data-panel="viewer">
-    <nav class="workspace-panels" aria-label="Workspace panels">
-      <button class="quiet" aria-controls="clipBin" data-panel="clips" aria-pressed="false">Clips and cast</button>
-      <button class="quiet" aria-controls="viewer" data-panel="viewer" aria-pressed="true">Viewer</button>
-      <button class="quiet" aria-controls="inspector" data-panel="inspector" aria-pressed="false">Inspector</button>
+    <nav class="workspace-panels" aria-label="工作区面板">
+      <button class="quiet" aria-controls="clipBin" data-panel="clips" aria-pressed="false">片段与角色</button>
+      <button class="quiet" aria-controls="viewer" data-panel="viewer" aria-pressed="true">预览</button>
+      <button class="quiet" aria-controls="inspector" data-panel="inspector" aria-pressed="false">属性面板</button>
     </nav>
-    <aside class="bin" id="clipBin" aria-label="Clips and cast">
-      <div class="panel-head"><h2><button class="collection-toggle" id="clipsToggle" type="button" aria-controls="clips" aria-expanded="true">Clips <span id="clipCount" class="count"></span></button></h2>
+    <aside class="bin" id="clipBin" aria-label="片段与角色">
+      <div class="panel-head"><h2><button class="collection-toggle" id="clipsToggle" type="button" aria-controls="clips" aria-expanded="true">片段 <span id="clipCount" class="count"></span></button></h2>
         <div class="head-tools">
-          <button id="clipsView" class="tool" type="button" aria-label="Grid view" aria-pressed="false" aria-controls="clips" title="Switch to grid view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
-          <button id="newBin" class="tool" aria-label="New bin" title="New bin, a folder for clips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.2a1.7 1.7 0 0 1 1.7-1.7h3.9l2 2.1h7.7a1.7 1.7 0 0 1 1.7 1.7v7.5a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"/><path d="M12 10.6v5M9.5 13.1h5"/></svg></button>
-          <button id="importClip" class="tool" aria-label="Import" title="Import a video or a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 11l4 4 4-4"/><path d="M4.5 15.5v2.3a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7v-2.3"/></svg></button>
-          <button id="newClip" class="quiet new-clip" aria-label="New clip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg><span>New clip</span></button>
+          <button id="clipsView" class="tool" type="button" aria-label="网格视图" aria-pressed="false" aria-controls="clips" title="切换到网格视图"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
+          <button id="newBin" class="tool" aria-label="新建素材夹" title="为片段新建素材夹"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.2a1.7 1.7 0 0 1 1.7-1.7h3.9l2 2.1h7.7a1.7 1.7 0 0 1 1.7 1.7v7.5a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"/><path d="M12 10.6v5M9.5 13.1h5"/></svg></button>
+          <button id="importClip" class="tool" aria-label="导入" title="导入视频或图片"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 11l4 4 4-4"/><path d="M4.5 15.5v2.3a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7v-2.3"/></svg></button>
+          <button id="newClip" class="quiet new-clip" aria-label="新建片段"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg><span>新建片段</span></button>
         </div>
       </div>
       <div id="clips" class="clips"></div>
-      <div class="panel-head cast-head"><h2><button class="collection-toggle" id="castToggle" type="button" aria-controls="cast" aria-expanded="true">Cast</button></h2><div class="head-tools"><button id="castAdd" class="quiet menu-button" aria-haspopup="menu" popovertarget="castMenu">Add<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div></div>
-      <div id="castMenu" class="menu" popover role="menu" aria-label="Add to the cast">
-        <button id="addCast" role="menuitem"><b>Add reference</b><span>A picture of a person, a product or a place to keep the same in every clip</span></button>
-        <button id="addVoice" role="menuitem"><b>Add voice</b><span>A voice with no picture, such as a narrator</span></button>
-        <button id="addFromCatalog" role="menuitem"><b>From the catalog</b><span>Someone you saved in another project, with their pictures and voice</span></button>
-        <button id="addRefmod" role="menuitem" hidden><b>Add RefMod</b><span>A cast member from a RefMod, a reference saved with the ComfyUI-MiniMaxH3Mod pack</span></button>
+      <div class="panel-head cast-head"><h2><button class="collection-toggle" id="castToggle" type="button" aria-controls="cast" aria-expanded="true">角色</button></h2><div class="head-tools"><button id="castAdd" class="quiet menu-button" aria-haspopup="menu" popovertarget="castMenu">添加<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div></div>
+      <div id="castMenu" class="menu" popover role="menu" aria-label="添加角色">
+        <button id="addCast" role="menuitem"><b>添加参考图</b><span>添加人物、产品或场景参考图，在多个片段中保持一致</span></button>
+        <button id="addVoice" role="menuitem"><b>添加声音</b><span>添加无需出镜的声音，例如旁白</span></button>
+        <button id="addFromCatalog" role="menuitem"><b>从角色库添加</b><span>选用其他项目里保存的角色及其图片和声音</span></button>
+        <button id="addRefmod" role="menuitem" hidden><b>添加 RefMod</b><span>从 ComfyUI-MiniMaxH3Mod 节点包保存的 RefMod 中添加角色</span></button>
       </div>
       <div id="cast" class="cast"></div>
       <input id="castFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -123,8 +123,8 @@
       <input id="soundFile" type="file" accept="audio/*" hidden>
     </aside>
 
-    <div class="splitter-v" id="splitBin" role="separator" aria-orientation="vertical" aria-label="Resize the clips panel" title="Drag to resize. Double-click to reset." tabindex="0"></div>
-    <section class="stage" id="viewer" aria-label="Viewer">
+    <div class="splitter-v" id="splitBin" role="separator" aria-orientation="vertical" aria-label="调整片段面板宽度" title="拖动调整大小，双击恢复默认" tabindex="0"></div>
+    <section class="stage" id="viewer" aria-label="预览">
       <div id="screen" class="screen">
         <div id="screenStage" class="screen-stage">
           <div class="picture-plane"><video id="videoA" playsinline></video></div>
@@ -132,295 +132,295 @@
           <div id="compareWipe" class="compare-wipe" hidden>
             <video id="compareVideo" muted playsinline preload="auto"></video>
             <div class="compare-divider" aria-hidden="true"><span><svg viewBox="0 0 24 24"><path d="m9 8-4 4 4 4m6-8 4 4-4 4"/></svg></span></div>
-            <input id="comparePosition" type="range" min="0" max="100" value="50" aria-label="Take comparison divider">
+            <input id="comparePosition" type="range" min="0" max="100" value="50" aria-label="版本对比分隔线">
           </div>
           <canvas id="vfx" hidden></canvas>
-          <img id="preview" alt="Live render preview" hidden>
+          <img id="preview" alt="实时渲染预览" hidden>
           <video id="motion" playsinline loop hidden></video>
           <canvas id="noteLayer" class="note-layer" aria-hidden="true"></canvas>
         </div>
         <div id="compareBar" class="source-tag compare-bar" hidden>
-          <span id="compareA"></span><span id="compareB"></span><button id="compareParams" class="quiet" type="button">Compare params…</button><button id="compareClose" class="quiet" type="button">Done</button>
+          <span id="compareA"></span><span id="compareB"></span><button id="compareParams" class="quiet" type="button">对比参数…</button><button id="compareClose" class="quiet" type="button">完成</button>
         </div>
         <div id="slate" class="slate"></div>
         <div id="live" class="live" hidden></div>
-        <button id="liveSound" class="tool live-sound" hidden aria-pressed="false" aria-label="Sound of the live preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+        <button id="liveSound" class="tool live-sound" hidden aria-pressed="false" aria-label="实时预览音量"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
         <div id="noteTag" class="note-tag" hidden></div>
-        <div id="noteBox" class="note-box" hidden role="dialog" aria-label="Write a note on this frame">
+        <div id="noteBox" class="note-box" hidden role="dialog" aria-label="为此帧添加批注">
           <p id="noteWhere" class="note-head"></p>
-          <div id="noteTools" class="note-tools" role="group" aria-label="Point at the picture with">
-            <button type="button" class="quiet" data-tool="pin" aria-pressed="false">Pin</button><button type="button" class="quiet" data-tool="rect" aria-pressed="true">Box</button><button type="button" class="quiet" data-tool="stroke" aria-pressed="false">Draw</button><button type="button" id="noteClear" class="quiet">Clear</button>
+          <div id="noteTools" class="note-tools" role="group" aria-label="画面标注工具">
+            <button type="button" class="quiet" data-tool="pin" aria-pressed="false">标记点</button><button type="button" class="quiet" data-tool="rect" aria-pressed="true">框选</button><button type="button" class="quiet" data-tool="stroke" aria-pressed="false">涂绘</button><button type="button" id="noteClear" class="quiet">清空</button>
           </div>
-          <textarea id="noteText" rows="3" placeholder="What should change here?" aria-label="Note"></textarea>
+          <textarea id="noteText" rows="3" placeholder="这里需要修改什么？" aria-label="批注"></textarea>
           <p id="noteHint" class="hint"></p>
-          <div class="note-foot"><button type="button" id="noteCancel" class="quiet">Cancel</button><button type="button" id="noteSave" class="primary">Save note</button></div>
+          <div class="note-foot"><button type="button" id="noteCancel" class="quiet">取消</button><button type="button" id="noteSave" class="primary">保存批注</button></div>
         </div>
-        <div id="sourceTag" class="source-tag" hidden><span id="sourceName"></span><button id="toTimeline" class="quiet" title="Show the cut again. Clicking the timeline does too">Back to timeline</button></div>
-        <div id="viewerZoom" class="viewer-zoom" role="group" aria-label="Viewer zoom">
-          <button id="viewerZoomOut" class="icon" type="button" aria-label="Zoom out" title="Zoom out (scroll down)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-          <button id="viewerZoomReset" class="quiet viewer-zoom-pct" type="button" title="Click to reset to Fit · double-click video to toggle 200%">Fit</button>
-          <button id="viewerZoomIn" class="icon" type="button" aria-label="Zoom in" title="Zoom in (scroll up)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
-          <button id="viewerFullscreen" class="icon" type="button" aria-pressed="false" aria-label="Fullscreen viewer" title="Toggle fullscreen viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <div id="sourceTag" class="source-tag" hidden><span id="sourceName"></span><button id="toTimeline" class="quiet" title="返回剪辑时间线，点击时间线也可返回">返回时间线</button></div>
+        <div id="viewerZoom" class="viewer-zoom" role="group" aria-label="预览缩放">
+          <button id="viewerZoomOut" class="icon" type="button" aria-label="缩小" title="缩小（向下滚动）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+          <button id="viewerZoomReset" class="quiet viewer-zoom-pct" type="button" title="单击适应窗口，双击视频切换到 200%">适应窗口</button>
+          <button id="viewerZoomIn" class="icon" type="button" aria-label="放大" title="放大（向上滚动）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+          <button id="viewerFullscreen" class="icon" type="button" aria-pressed="false" aria-label="全屏预览" title="切换全屏预览"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         </div>
       </div>
-      <div class="transport" role="group" aria-label="Viewer controls">
-        <span class="clock" title="Minutes, seconds and frames"><span id="time" class="time">00:00:00</span><span id="total" class="total"></span></span>
-        <div id="viewerPlayback" class="playback-controls" role="group" aria-label="Playback">
-          <button id="toStart" class="icon" aria-label="Go to start" title="Go to start (Home)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13"/><path class="solid" d="M18 6.2v11.6L9.4 12z"/></svg><span class="in-viewer-popover">Go to start</span>
+      <div class="transport" role="group" aria-label="预览操作">
+        <span class="clock" title="分钟、秒和帧"><span id="time" class="time">00:00:00</span><span id="total" class="total"></span></span>
+        <div id="viewerPlayback" class="playback-controls" role="group" aria-label="播放">
+          <button id="toStart" class="icon" aria-label="跳到开头" title="跳到开头（Home）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5v13"/><path class="solid" d="M18 6.2v11.6L9.4 12z"/></svg><span class="in-viewer-popover">跳到开头</span>
           </button>
-          <button id="back" class="icon" aria-label="One frame back" title="One frame back (Left)">
+          <button id="back" class="icon" aria-label="后退一帧" title="后退一帧（Left）">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>
           </button>
-          <button id="play" class="icon play" aria-label="Play" title="Play or pause (Space)">
+          <button id="play" class="icon play" aria-label="播放" title="播放或暂停（Space）">
             <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8.5 5.6v12.8L18.6 12z"/></svg>
             <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect class="solid" x="7" y="5.5" width="3.6" height="13" rx="1"/><rect class="solid" x="13.4" y="5.5" width="3.6" height="13" rx="1"/></svg>
           </button>
-          <button id="forward" class="icon" aria-label="One frame forward" title="One frame forward (Right)">
+          <button id="forward" class="icon" aria-label="前进一帧" title="前进一帧（Right）">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg>
           </button>
-          <button id="loop" class="icon loop-button" aria-pressed="false" aria-label="Loop playback" title="Loop the whole cut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5l3 3-3 3M21 8H7a4 4 0 0 0-4 4M6 19l-3-3 3-3M3 16h14a4 4 0 0 0 4-4"/></svg></button>
+          <button id="loop" class="icon loop-button" aria-pressed="false" aria-label="循环播放" title="循环播放整段剪辑"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5l3 3-3 3M21 8H7a4 4 0 0 0-4 4M6 19l-3-3 3-3M3 16h14a4 4 0 0 0 4-4"/></svg></button>
         </div>
         <div id="viewerToolsDock">
           <div id="viewerTools" class="viewer-tools">
-            <div class="playback-range" role="group" aria-label="Playback In and Out">
-              <span class="in-viewer-popover viewer-tool-label">Playback range</span>
+            <div class="playback-range" role="group" aria-label="播放入点和出点">
+              <span class="in-viewer-popover viewer-tool-label">播放范围</span>
               <div class="range-actions">
-                <button id="markIn" class="quiet" aria-label="Mark In" title="Mark In at the playhead (I)"><span class="in-viewer-popover">Mark </span>In</button>
-                <button id="markOut" class="quiet" aria-label="Mark Out" title="Mark Out after this frame (O)"><span class="in-viewer-popover">Mark </span>Out</button>
-                <button id="clearRange" class="icon" aria-label="Clear In and Out" title="Clear In and Out" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+                <button id="markIn" class="quiet" aria-label="标记入点" title="在播放头处标记入点（I）"><span class="in-viewer-popover">标记 </span>入点</button>
+                <button id="markOut" class="quiet" aria-label="标记出点" title="在此帧之后标记出点（O）"><span class="in-viewer-popover">标记 </span>出点</button>
+                <button id="clearRange" class="icon" aria-label="清除入点和出点" title="清除入点和出点" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
               </div>
               <span id="rangeLabel" class="range-label" hidden></span>
             </div>
             <div class="monitor">
-              <label class="in-viewer-popover viewer-tool-label" for="volume">Viewer volume</label>
+              <label class="in-viewer-popover viewer-tool-label" for="volume">预览音量</label>
               <span id="volumeValue" class="in-viewer-popover volume-value"></span>
-              <button id="mute" class="icon live-sound" aria-pressed="true" aria-label="Sound of the viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
-              <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Viewer volume">
+              <button id="mute" class="icon live-sound" aria-pressed="true" aria-label="预览音量"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+              <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="预览音量">
             </div>
-            <button id="addNote" class="quiet note-button" aria-label="Add frame note" title="Write a note on this frame (N)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5.5 4v-4H5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1zM8 9h8M8 12h5"/></svg><span>Frame note</span></button>
+            <button id="addNote" class="quiet note-button" aria-label="添加帧批注" title="为此帧添加批注（N）"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5.5 4v-4H5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1zM8 9h8M8 12h5"/></svg><span>帧批注</span></button>
           </div>
         </div>
-        <button id="viewerMore" class="viewer-more" aria-label="More viewer controls" title="Playback range, viewer volume and frame notes" aria-haspopup="dialog" aria-expanded="false" aria-controls="viewerToolsPopover" aria-describedby="rangeLabel" popovertarget="viewerToolsPopover"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3"/></svg><span>More</span></button>
+        <button id="viewerMore" class="viewer-more" aria-label="更多预览操作" title="播放范围、预览音量和帧批注" aria-haspopup="dialog" aria-expanded="false" aria-controls="viewerToolsPopover" aria-describedby="rangeLabel" popovertarget="viewerToolsPopover"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3"/></svg><span>更多</span></button>
       </div>
-      <div id="viewerToolsPopover" class="viewer-popover" popover role="dialog" aria-label="Viewer tools"></div>
+      <div id="viewerToolsPopover" class="viewer-popover" popover role="dialog" aria-label="预览工具"></div>
     </section>
 
-    <div class="splitter-v" id="splitInspector" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" title="Drag to resize. Double-click to reset." tabindex="0"></div>
-    <aside class="inspector" id="inspector" aria-label="Inspector">
-      <div class="insp-tabs" id="inspTabs" role="tablist" aria-label="Inspector sections"></div>
+    <div class="splitter-v" id="splitInspector" role="separator" aria-orientation="vertical" aria-label="调整属性面板宽度" title="拖动调整大小，双击恢复默认" tabindex="0"></div>
+    <aside class="inspector" id="inspector" aria-label="属性面板">
+      <div class="insp-tabs" id="inspTabs" role="tablist" aria-label="属性面板分区"></div>
       <div class="insp-body" id="inspBody" role="tabpanel"></div>
     </aside>
   </main>
-  <main id="spritesRoom" aria-label="Sprites workspace" hidden>
+  <main id="spritesRoom" aria-label="精灵动画工作区" hidden>
     <aside class="sprite-roster">
-      <div class="sprite-toolbar"><h2>Characters</h2><button class="sprite-action" id="spriteAdd" aria-label="Add character">Add</button></div>
+      <div class="sprite-toolbar"><h2>角色</h2><button class="sprite-action" id="spriteAdd" aria-label="添加角色">添加</button></div>
       <div id="spritePeople"></div>
-      <details id="spriteReferencePanel" open><summary>References</summary><div id="spriteRefs"></div></details>
+      <details id="spriteReferencePanel" open><summary>参考素材</summary><div id="spriteRefs"></div></details>
     </aside>
     <section class="sprite-desk">
       <div class="sprite-desk-head">
-        <h2 id="spriteTitle">Sprites</h2>
-        <button class="quiet" id="spritePropBtn" type="button" title="Generate 4 MP static props, paired state variants, or neutral turnaround plates with MiniMax-H3-Image">Props &amp; plates…</button>
+        <h2 id="spriteTitle">精灵动画</h2>
+        <button class="quiet" id="spritePropBtn" type="button" title="用 MiniMax-H3-Image 生成 4 MP 静态道具、成对状态图或中立姿势的角色多视图">道具与多视图…</button>
       </div>
       <div class="sprite-settings">
         <div class="sprite-animation-controls">
-          <label class="sprite-field">Animation <select id="spriteMotion" aria-label="Animation"></select></label>
-          <div class="sprite-actions"><button class="sprite-action" id="spriteAddMotion" type="button">Add animation…</button><button class="sprite-action" id="spriteEditMotion" type="button" hidden>Edit prompt…</button></div>
+          <label class="sprite-field">动画 <select id="spriteMotion" aria-label="动画"></select></label>
+          <div class="sprite-actions"><button class="sprite-action" id="spriteAddMotion" type="button">添加动画…</button><button class="sprite-action" id="spriteEditMotion" type="button" hidden>编辑提示词…</button></div>
         </div>
         <div class="sprite-render-controls">
-          <label class="sprite-field">Camera <select id="spriteCamera"><option value="rpg">Orthographic · 45°</option><option value="overhead">Overhead · 90°</option><option value="level">Eye level</option></select></label>
+          <label class="sprite-field">相机 <select id="spriteCamera"><option value="rpg">正交视角 · 45°</option><option value="overhead">正上方 · 90°</option><option value="level">平视</option></select></label>
           <div class="sprite-field sprite-draft-settings-wrap">
-            <span>Next draft</span>
+            <span>下一次草稿</span>
             <button id="spriteDraftSettingsBtn" class="quiet sprite-draft-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" popovertarget="spriteDraftPopover">
-              <span id="spriteDraftSummary">512² · 39f · White key · Match refs</span>
+              <span id="spriteDraftSummary">512² · 39 帧 · 白底抠像 · 匹配参考图</span>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
             </button>
-            <div id="spriteDraftPopover" class="menu sprite-draft-popover" popover role="dialog" aria-label="Next draft settings">
+            <div id="spriteDraftPopover" class="menu sprite-draft-popover" popover role="dialog" aria-label="下一次草稿设置">
               <div class="sprite-draft-popover-grid">
-                <label class="sprite-field">Canvas <select id="spriteCanvas"><option value="square">Square · 512×512</option><option value="portrait">Portrait · 256×384</option><option value="landscape">Landscape · 384×256</option></select></label>
-                <label class="sprite-field">Length <select id="spriteFrames"><option value="39">39 frames · 1.6 s</option><option value="56">56 frames · 2.3 s</option><option value="73">73 frames · 3.0 s</option></select></label>
-                <label class="sprite-field">Key color <select id="spriteKeyColor"><option value="white">White</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
-                <label class="sprite-field">Art style <select id="spriteArtStyle"><option value="">Match references</option><option value="pixel">16-bit pixel art</option><option value="chibi">Chibi cel-shaded</option><option value="custom">Custom…</option></select></label>
-                <label class="sprite-field sprite-draft-span" id="spriteArtStyleCustomField" hidden>Custom style <input id="spriteArtStyleCustom" type="text" maxlength="400" placeholder="16-bit SNES pixel art RPG sprite"></label>
+                <label class="sprite-field">画布 <select id="spriteCanvas"><option value="square">方形 · 512×512</option><option value="portrait">竖屏 · 256×384</option><option value="landscape">横屏 · 384×256</option></select></label>
+                <label class="sprite-field">时长 <select id="spriteFrames"><option value="39">39 帧 · 1.6 秒</option><option value="56">56 帧 · 2.3 秒</option><option value="73">73 帧 · 3.0 秒</option></select></label>
+                <label class="sprite-field">抠像底色 <select id="spriteKeyColor"><option value="white">白色</option><option value="green">绿色</option><option value="blue">蓝色</option></select></label>
+                <label class="sprite-field">美术风格 <select id="spriteArtStyle"><option value="">匹配参考图</option><option value="pixel">16 位像素画</option><option value="chibi">Q 版赛璐璐风格</option><option value="custom">自定义…</option></select></label>
+                <label class="sprite-field sprite-draft-span" id="spriteArtStyleCustomField" hidden>自定义风格 <input id="spriteArtStyleCustom" type="text" maxlength="400" placeholder="16 位 SNES 风格的 RPG 像素角色"></label>
               </div>
-              <p class="hint sprite-draft-hint">Applied when you render a new draft. Pick a key color the character does not wear (white for dark outfits, green/blue for pale outfits; non-white holds on pinned takes).</p>
+              <p class="hint sprite-draft-hint">渲染新草稿时生效。请选择角色身上没有的颜色：深色服装用白色，浅色服装用绿色或蓝色。非白色底色会保留在固定版本上。</p>
             </div>
           </div>
         </div>
       </div>
       <div class="sprite-stage">
         <section class="sprite-directions" aria-labelledby="spriteDirectionsTitle">
-          <div class="sprite-section-head"><h3 id="spriteDirectionsTitle">Directions</h3><select id="spriteCount" aria-label="Directions"><option value="4">4-way</option><option value="8" selected>8-way</option></select></div>
+          <div class="sprite-section-head"><h3 id="spriteDirectionsTitle">方向</h3><select id="spriteCount" aria-label="方向"><option value="4">四方向</option><option value="8" selected>八方向</option></select></div>
           <div id="spriteCompass"></div>
           <p id="spriteCoverage" class="sprite-caption"></p>
           <div class="sprite-compass-legend" aria-hidden="true">
-            <span><i class="c-dot draft"></i>Draft</span>
-            <span><i class="c-dot loop"></i>Loop</span>
-            <span><i class="c-dot final"></i>Final</span>
+            <span><i class="c-dot draft"></i>草稿</span>
+            <span><i class="c-dot loop"></i>循环</span>
+            <span><i class="c-dot final"></i>成片</span>
           </div>
         </section>
         <section class="sprite-preview" aria-labelledby="spritePreviewTitle">
           <div class="sprite-section-head sprite-preview-head">
-            <h3 id="spritePreviewTitle" class="sr">Sprite inspector</h3>
-            <div class="sprite-mode-switch" role="group" aria-label="Stage mode">
-              <button id="spriteModeInspect" type="button" aria-pressed="true" title="Inspect mode: scroll zooms into cursor, drag pans freely (M)">Inspect</button>
-              <button id="spriteModeWalk" type="button" aria-pressed="false" title="Walk mode: move character with WASD, arrows, or click-drag (M)">Walk</button>
+            <h3 id="spritePreviewTitle" class="sr">精灵预览</h3>
+            <div class="sprite-mode-switch" role="group" aria-label="舞台模式">
+              <button id="spriteModeInspect" type="button" aria-pressed="true" title="查看模式：滚动以光标为中心缩放，拖动平移（M）">查看</button>
+              <button id="spriteModeWalk" type="button" aria-pressed="false" title="移动模式：用 WASD、方向键或单击拖动来移动角色（M）">移动</button>
             </div>
             <div class="sprite-actions sprite-inspect-controls">
-              <div class="sprite-zoom-group" role="group" aria-label="Zoom">
-                <button id="spriteZoomOut" class="sprite-zoom-btn" type="button" aria-label="Zoom out" title="Zoom out (-)">−</button>
-                <button id="spriteZoomReset" class="sprite-zoom-readout" type="button" title="Toggle Fit / 4× / 8× (0)">Fit</button>
-                <button id="spriteZoomIn" class="sprite-zoom-btn" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+              <div class="sprite-zoom-group" role="group" aria-label="缩放">
+                <button id="spriteZoomOut" class="sprite-zoom-btn" type="button" aria-label="缩小" title="缩小（-）">−</button>
+                <button id="spriteZoomReset" class="sprite-zoom-readout" type="button" title="切换适应窗口、4× 和 8×（0）">适应窗口</button>
+                <button id="spriteZoomIn" class="sprite-zoom-btn" type="button" aria-label="放大" title="放大（+）">+</button>
               </div>
-              <div id="spriteSurfaceSwatches" class="sprite-surface-group" role="group" aria-label="Preview surface">
-                <button type="button" class="sprite-swatch swatch-matte" data-backdrop="matte" aria-pressed="true" title="Neutral matte surface"><span class="sr">Matte</span></button>
-                <button type="button" class="sprite-swatch swatch-checker" data-backdrop="checker" aria-pressed="false" title="Transparency checkerboard for alpha fringe checks"><span class="sr">Checker</span></button>
-                <button type="button" class="sprite-swatch swatch-dark" data-backdrop="dark" aria-pressed="false" title="Dark surface to catch light halos"><span class="sr">Dark</span></button>
-                <button type="button" class="sprite-swatch swatch-light" data-backdrop="light" aria-pressed="false" title="Light surface to catch dark fringes"><span class="sr">Light</span></button>
+              <div id="spriteSurfaceSwatches" class="sprite-surface-group" role="group" aria-label="预览背景">
+                <button type="button" class="sprite-swatch swatch-matte" data-backdrop="matte" aria-pressed="true" title="中性背景"><span class="sr">中性</span></button>
+                <button type="button" class="sprite-swatch swatch-checker" data-backdrop="checker" aria-pressed="false" title="用透明棋盘格检查抠像边缘"><span class="sr">棋盘格</span></button>
+                <button type="button" class="sprite-swatch swatch-dark" data-backdrop="dark" aria-pressed="false" title="用深色背景检查浅色光边"><span class="sr">深色</span></button>
+                <button type="button" class="sprite-swatch swatch-light" data-backdrop="light" aria-pressed="false" title="用浅色背景检查深色边缘"><span class="sr">浅色</span></button>
               </div>
-              <button id="spriteHd" class="sprite-action" type="button" aria-pressed="false" title="Auto HD 256 when zoomed ≥ 2× · Click to toggle Base 64 / HD 256 (H)">HD 256</button>
-              <button id="spriteOnion" class="sprite-action" type="button" aria-pressed="false" title="Show previous/next pose ghost to check motion & loop seam (O)">Onion</button>
-              <button id="spritePivot" class="sprite-action" type="button" aria-pressed="false" title="Show ground pivot crosshair and tile bounds (P)">Pivot</button>
-              <button id="spriteRefToggle" class="sprite-action" type="button" aria-pressed="false" title="Pin heading-matched character reference on stage (R)">Ref</button>
-              <button id="spriteFixToggle" class="sprite-action" type="button" aria-pressed="false" title="Fix a bad pose with AI inpaint, alpha brush, or ±1 frame nudge (F)">Fix pose</button>
-              <button id="spriteGround" class="sprite-action" type="button" hidden title="Load a custom floor image for Walk mode">Floor…</button>
-              <button id="spritePlain" class="sprite-action" type="button" hidden title="Remove custom floor image">Clear floor</button>
+              <button id="spriteHd" class="sprite-action" type="button" aria-pressed="false" title="放大到 2× 时自动切换到高清 256。单击切换基础 64 和高清 256（H）">高清 256</button>
+              <button id="spriteOnion" class="sprite-action" type="button" aria-pressed="false" title="叠显上一帧和下一帧，检查动作及循环接缝（O）">帧叠显</button>
+              <button id="spritePivot" class="sprite-action" type="button" aria-pressed="false" title="显示地面锚点十字线和图块边界（P）">锚点</button>
+              <button id="spriteRefToggle" class="sprite-action" type="button" aria-pressed="false" title="在舞台上固定与当前朝向匹配的角色参考图（R）">参考图</button>
+              <button id="spriteFixToggle" class="sprite-action" type="button" aria-pressed="false" title="用 AI 局部重绘、透明度画笔或相邻帧替换修正姿势（F）">修正姿势</button>
+              <button id="spriteGround" class="sprite-action" type="button" hidden title="给移动模式载入自定义地面图片">地面…</button>
+              <button id="spritePlain" class="sprite-action" type="button" hidden title="移除自定义地面图片">清除地面</button>
             </div>
           </div>
-          <div id="spriteFixBar" class="sprite-fix-bar" hidden role="region" aria-label="Fix pose tools">
+          <div id="spriteFixBar" class="sprite-fix-bar" hidden role="region" aria-label="姿势修正工具">
             <div class="sprite-fix-group">
-              <div class="sprite-mode-switch sprite-fix-tabs" role="tablist" aria-label="Fix pose mode">
-                <button id="spriteFixTabAi" type="button" role="tab" aria-selected="true" data-fix-mode="ai" title="Paint defect mask and repair single pose with H3Take">AI Fix</button>
-                <button id="spriteFixTabAlpha" type="button" role="tab" aria-selected="false" data-fix-mode="alpha" title="Instant 0-GPU erase or restore pixels from raw video">Alpha</button>
-                <button id="spriteFixTabNudge" type="button" role="tab" aria-selected="false" data-fix-mode="nudge" title="Instant 0-GPU swap with adjacent 24 fps video frame">Nudge</button>
+              <div class="sprite-mode-switch sprite-fix-tabs" role="tablist" aria-label="姿势修正方式">
+                <button id="spriteFixTabAi" type="button" role="tab" aria-selected="true" data-fix-mode="ai" title="涂出缺陷遮罩，用 H3 Take 修复单帧姿势">AI 修复</button>
+                <button id="spriteFixTabAlpha" type="button" role="tab" aria-selected="false" data-fix-mode="alpha" title="直接擦除或从原视频恢复像素，无需 GPU">透明度</button>
+                <button id="spriteFixTabNudge" type="button" role="tab" aria-selected="false" data-fix-mode="nudge" title="直接替换为相邻的 24 fps 视频帧，无需 GPU">微调帧</button>
               </div>
               <div id="spriteFixAiTools" class="sprite-fix-tools">
-                <div class="sprite-mode-switch sprite-fix-subswitch" role="group" aria-label="Mask brush">
-                  <button id="spriteFixAiPaint" type="button" aria-pressed="true" title="Paint defect area to repair">Paint</button>
-                  <button id="spriteFixAiUnpaint" type="button" aria-pressed="false" title="Remove painted mask">Unpaint</button>
+                <div class="sprite-mode-switch sprite-fix-subswitch" role="group" aria-label="遮罩画笔">
+                  <button id="spriteFixAiPaint" type="button" aria-pressed="true" title="涂抹要修复的区域">涂抹</button>
+                  <button id="spriteFixAiUnpaint" type="button" aria-pressed="false" title="擦去已绘制的遮罩">擦除遮罩</button>
                 </div>
-                <label class="sprite-fix-brush" title="Brush diameter in tile pixels">
-                  <span>Brush</span>
-                  <input id="spriteFixBrushAi" type="range" min="4" max="32" step="1" value="10" aria-label="AI mask brush size">
+                <label class="sprite-fix-brush" title="画笔直径（图块像素）">
+                  <span>画笔</span>
+                  <input id="spriteFixBrushAi" type="range" min="4" max="32" step="1" value="10" aria-label="AI 遮罩画笔大小">
                   <output id="spriteFixBrushAiVal" for="spriteFixBrushAi">10 px</output>
                 </label>
-                <button id="spriteFixAiClear" class="quiet sprite-fix-btn" type="button" title="Clear painted mask">Clear</button>
-                <input id="spriteFixPrompt" class="sprite-fix-prompt" type="text" maxlength="400" autocomplete="off" placeholder="Describe the fix (e.g. remove extra leg between knees)" aria-label="Defect repair prompt">
-                <select id="spriteFixStrength" class="sprite-fix-select" aria-label="Repair strength" title="Repair strength">
-                  <option value="full" selected>Full</option>
-                  <option value="heavy">Heavy</option>
-                  <option value="medium">Medium</option>
+                <button id="spriteFixAiClear" class="quiet sprite-fix-btn" type="button" title="清除已绘制的遮罩">清空</button>
+                <input id="spriteFixPrompt" class="sprite-fix-prompt" type="text" maxlength="400" autocomplete="off" placeholder="描述要修复的地方，例如擦除两膝之间多出的一条腿" aria-label="缺陷修复提示词">
+                <select id="spriteFixStrength" class="sprite-fix-select" aria-label="修复强度" title="修复强度">
+                  <option value="full" selected>完全</option>
+                  <option value="heavy">强</option>
+                  <option value="medium">中</option>
                 </select>
-                <button id="spriteFixApplyAi" class="primary sprite-fix-btn" type="button">Fix pose</button>
+                <button id="spriteFixApplyAi" class="primary sprite-fix-btn" type="button">修正姿势</button>
               </div>
               <div id="spriteFixAlphaTools" class="sprite-fix-tools" hidden>
-                <div class="sprite-mode-switch sprite-fix-subswitch" role="group" aria-label="Alpha brush mode">
-                  <button id="spriteFixAlphaErase" type="button" aria-pressed="true" title="Erase unwanted background or stray pixels">Erase</button>
-                  <button id="spriteFixAlphaRestore" type="button" aria-pressed="false" title="Restore clipped pixels from raw video">Restore</button>
+                <div class="sprite-mode-switch sprite-fix-subswitch" role="group" aria-label="透明度画笔模式">
+                  <button id="spriteFixAlphaErase" type="button" aria-pressed="true" title="擦除多余背景或杂点">擦除</button>
+                  <button id="spriteFixAlphaRestore" type="button" aria-pressed="false" title="从原视频恢复被误抠的像素">恢复</button>
                 </div>
-                <label class="sprite-fix-brush" title="Brush diameter in tile pixels">
-                  <span>Brush</span>
-                  <input id="spriteFixBrushAlpha" type="range" min="4" max="32" step="1" value="10" aria-label="Alpha brush size">
+                <label class="sprite-fix-brush" title="画笔直径（图块像素）">
+                  <span>画笔</span>
+                  <input id="spriteFixBrushAlpha" type="range" min="4" max="32" step="1" value="10" aria-label="透明度画笔大小">
                   <output id="spriteFixBrushAlphaVal" for="spriteFixBrushAlpha">10 px</output>
                 </label>
-                <button id="spriteFixAlphaClear" class="quiet sprite-fix-btn" type="button" title="Clear alpha strokes">Clear</button>
-                <button id="spriteFixApplyAlpha" class="primary sprite-fix-btn" type="button">Apply alpha</button>
+                <button id="spriteFixAlphaClear" class="quiet sprite-fix-btn" type="button" title="清除透明度笔画">清空</button>
+                <button id="spriteFixApplyAlpha" class="primary sprite-fix-btn" type="button">应用透明度</button>
               </div>
               <div id="spriteFixNudgeTools" class="sprite-fix-tools" hidden>
-                <button id="spriteFixNudgeBack" class="quiet sprite-fix-btn" type="button" title="Swap with previous 24 fps frame">−1f</button>
-                <span id="spriteFixFrameReadout" class="sprite-fix-readout">Frame —</span>
-                <button id="spriteFixNudgeFwd" class="quiet sprite-fix-btn" type="button" title="Swap with next 24 fps frame">+1f</button>
+                <button id="spriteFixNudgeBack" class="quiet sprite-fix-btn" type="button" title="替换为上一帧（24 fps）">−1f</button>
+                <span id="spriteFixFrameReadout" class="sprite-fix-readout">帧 —</span>
+                <button id="spriteFixNudgeFwd" class="quiet sprite-fix-btn" type="button" title="替换为下一帧（24 fps）">+1f</button>
               </div>
             </div>
             <div class="sprite-fix-end">
-              <button id="spriteFixRevert" class="quiet sprite-fix-btn" type="button" hidden title="Restore this pose to its original unpatched frame">Revert pose</button>
-              <button id="spriteFixDone" class="quiet sprite-fix-btn" type="button" title="Exit Fix pose mode (Esc)">Done</button>
+              <button id="spriteFixRevert" class="quiet sprite-fix-btn" type="button" hidden title="将此姿势恢复为未修改的原始帧">恢复原姿势</button>
+              <button id="spriteFixDone" class="quiet sprite-fix-btn" type="button" title="退出姿势修正模式（Esc）">完成</button>
             </div>
           </div>
           <div class="sprite-arena-wrap" id="spriteArenaWrap">
-            <canvas id="spriteArena" width="600" height="320" tabindex="0" aria-label="Sprite stage. In Inspect mode: scroll zooms into cursor, drag pans, double-click toggles zoom, Space pauses."></canvas>
+            <canvas id="spriteArena" width="600" height="320" tabindex="0" aria-label="精灵预览区。查看模式下，滚动缩放、拖动平移、双击切换缩放、按 Space 暂停。"></canvas>
             <div id="spriteArenaBadge" class="sprite-arena-badge" hidden aria-live="polite"></div>
-            <button id="spriteStageRef" class="sprite-stage-ref" type="button" hidden title="Click to inspect full-size reference in lightbox">
+            <button id="spriteStageRef" class="sprite-stage-ref" type="button" hidden title="点击查看原尺寸参考图">
               <img id="spriteStageRefImg" alt="">
               <span id="spriteStageRefTag"></span>
             </button>
           </div>
           <div class="sprite-transport">
             <div class="sprite-actions">
-              <button class="quiet" id="spritePlay" type="button" title="Play or pause (Space)">Pause</button>
-              <button class="quiet" id="spritePrev" type="button" title="Previous pose ([)">Prev</button>
-              <button class="quiet" id="spriteStep" type="button" title="Next pose (])">Next</button>
-              <select id="spriteSpeed" aria-label="Playback speed" title="Playback speed">
+              <button class="quiet" id="spritePlay" type="button" title="播放或暂停（Space）">暂停</button>
+              <button class="quiet" id="spritePrev" type="button" title="上一个姿势（[）">上一个</button>
+              <button class="quiet" id="spriteStep" type="button" title="下一个姿势（]）">下一个</button>
+              <select id="spriteSpeed" aria-label="播放速度" title="播放速度">
                 <option value="0.25">0.25×</option>
                 <option value="0.5">0.5×</option>
                 <option value="1" selected>1×</option>
               </select>
-              <button class="quiet" id="spriteCenter" type="button" title="Reset view to Fit (0)">Fit</button>
+              <button class="quiet" id="spriteCenter" type="button" title="恢复适应窗口（0）">适应窗口</button>
             </div>
             <div class="sprite-readout-group">
-              <span id="spritePoseReadout" class="sprite-caption">Drag to pan · Scroll to zoom</span>
-              <button id="spriteKeysBtn" class="sprite-keys-btn" type="button" title="Sprite keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+              <span id="spritePoseReadout" class="sprite-caption">拖动平移 · 滚动缩放</span>
+              <button id="spriteKeysBtn" class="sprite-keys-btn" type="button" title="精灵动画快捷键（?）" aria-label="键盘快捷键">?</button>
             </div>
           </div>
-          <div id="spritePoseStrip" class="sprite-pose-strip" role="group" aria-label="Pose inspector. Click a pose to inspect it up close."></div>
+          <div id="spritePoseStrip" class="sprite-pose-strip" role="group" aria-label="姿势检查。点击姿势查看局部。"></div>
           <input id="spriteGroundFile" type="file" accept="image/*" hidden>
         </section>
       </div>
       <div class="sprite-toolbar sprite-take-tools">
         <div class="sprite-take-heading">
-          <h3 id="spriteTakesTitle">Takes</h3>
+          <h3 id="spriteTakesTitle">生成版本</h3>
           <span id="spriteStatus" role="status" aria-live="polite"></span>
         </div>
-        <button class="quiet" id="spriteDraft" type="button">New draft</button>
-        <button class="quiet" id="spriteMirror" type="button">Mirror</button>
-        <button class="quiet" id="spriteSelfPin" type="button" title="Pin a clean mid-stride frame at 0, stride and 2×stride to close a walk or run loop">Close loop</button>
-        <button class="quiet" id="spriteEdit" type="button" title="Open this clip in the Video timeline editor">Open in Video ↗</button>
-        <button class="primary" id="spriteFinish" type="button">Finish this take</button>
+        <button class="quiet" id="spriteDraft" type="button">新建草稿</button>
+        <button class="quiet" id="spriteMirror" type="button">镜像</button>
+        <button class="quiet" id="spriteSelfPin" type="button" title="在起点、一个步幅及两个步幅处固定步态中段的清晰帧，使走路或跑步动作首尾衔接">修整循环接缝</button>
+        <button class="quiet" id="spriteEdit" type="button" title="在视频时间线中打开此片段">在视频中打开 ↗</button>
+        <button class="primary" id="spriteFinish" type="button">将此版本渲染为成片</button>
       </div>
       <div id="spriteTakes"></div>
       <div class="sprite-toolbar sprite-delivery">
-        <label class="sprite-field">Export size <select id="spriteTile"><option value="64">64 px</option><option value="128">128 px</option><option value="160">160 px</option><option value="256">256 px</option><option value="custom">Custom…</option></select></label>
-        <label class="sprite-field" id="spriteTileCustomField" hidden>Custom px <input id="spriteTileCustom" type="text" inputmode="numeric" placeholder="160 or 144x176" aria-label="Custom export tile size"></label>
-        <label class="sprite-field">Frame rate <select id="spriteFps"><option value="">Original per loop</option><option value="24">24 fps</option></select></label>
-        <label class="sprite-field">Output style <select id="spriteStyle"><option value="illustrated">Illustrated</option><option value="indexed">Indexed</option></select></label>
-        <label class="sprite-check"><input id="spriteWebp" type="checkbox" checked><span>Include WebP</span></label>
-        <button id="spriteAtlas" class="quiet" type="button">Export atlas</button>
+        <label class="sprite-field">导出尺寸 <select id="spriteTile"><option value="64">64 px</option><option value="128">128 px</option><option value="160">160 px</option><option value="256">256 px</option><option value="custom">自定义…</option></select></label>
+        <label class="sprite-field" id="spriteTileCustomField" hidden>自定义像素 <input id="spriteTileCustom" type="text" inputmode="numeric" placeholder="160 或 144x176" aria-label="自定义导出图块尺寸"></label>
+        <label class="sprite-field">帧率 <select id="spriteFps"><option value="">保留每段循环的原始帧率</option><option value="24">24 fps</option></select></label>
+        <label class="sprite-field">输出风格 <select id="spriteStyle"><option value="illustrated">插画</option><option value="indexed">索引色</option></select></label>
+        <label class="sprite-check"><input id="spriteWebp" type="checkbox" checked><span>同时导出 WebP</span></label>
+        <button id="spriteAtlas" class="quiet" type="button">导出精灵图集</button>
         <span id="spriteExportStatus" role="status" aria-live="polite"></span>
       </div>
     </section>
   </main>
 
-  <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" aria-label="Resize the timeline" tabindex="0"></div>
+  <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" aria-label="调整时间线高度" tabindex="0"></div>
 
-  <section class="timeline" id="timeline" aria-label="Timeline" tabindex="-1">
+  <section class="timeline" id="timeline" aria-label="时间线" tabindex="-1">
     <div class="tl-tools">
-      <div class="group" role="group" aria-label="Edit">
-        <button id="split" class="tool" aria-label="Split" data-tip="Split at the playhead (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><rect x="3.5" y="7.5" width="5" height="9" rx="1.5"/><rect x="15.5" y="7.5" width="5" height="9" rx="1.5"/></svg></button>
-        <button id="remove" class="tool" aria-label="Remove" data-tip="Remove from the timeline (Delete)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6.5" width="16" height="11" rx="1.5"/><path d="M10 10l4 4M14 10l-4 4"/></svg></button>
-        <button id="ripple" class="tool" aria-label="Ripple delete" data-tip="Remove and close the space (Shift+Delete)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="9.5" height="11" rx="1.5"/><path d="M6.6 10.3l3.4 3.4M10 10.3l-3.4 3.4"/><path d="M21 12h-5M18.2 9.6L15.8 12l2.4 2.4"/></svg></button>
-        <button id="closeGap" class="tool" aria-label="Close gap" data-tip="Close the selected gap (Delete)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5v11M20 6.5v11"/><path d="M6.5 12H11M9 9.8l2.2 2.2L9 14.2"/><path d="M17.5 12H13M15 9.8L12.8 12l2.2 2.2"/></svg></button>
+      <div class="group" role="group" aria-label="编辑">
+        <button id="split" class="tool" aria-label="分割" data-tip="在播放头处切开（S）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17"/><rect x="3.5" y="7.5" width="5" height="9" rx="1.5"/><rect x="15.5" y="7.5" width="5" height="9" rx="1.5"/></svg></button>
+        <button id="remove" class="tool" aria-label="移除" data-tip="从时间线移除（Delete）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6.5" width="16" height="11" rx="1.5"/><path d="M10 10l4 4M14 10l-4 4"/></svg></button>
+        <button id="ripple" class="tool" aria-label="波纹删除" data-tip="删除并合上空隙（Shift+Delete）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="9.5" height="11" rx="1.5"/><path d="M6.6 10.3l3.4 3.4M10 10.3l-3.4 3.4"/><path d="M21 12h-5M18.2 9.6L15.8 12l2.4 2.4"/></svg></button>
+        <button id="closeGap" class="tool" aria-label="合上空隙" data-tip="合上选中的空隙（Delete）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5v11M20 6.5v11"/><path d="M6.5 12H11M9 9.8l2.2 2.2L9 14.2"/><path d="M17.5 12H13M15 9.8L12.8 12l2.2 2.2"/></svg></button>
       </div>
-      <button id="generate" class="quiet menu-button" aria-haspopup="menu" popovertarget="generateMenu">Generate<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
-      <div id="generateMenu" class="menu" popover role="menu" aria-label="Generate from the selected clip">
-        <button id="editWithPrompt" role="menuitem"><b>Edit with prompt</b><span>Generate a new take from the selected video</span></button>
-        <button id="motionTransfer" role="menuitem"><b>Motion transfer</b><span>Have a character perform the movement in the selected video</span></button>
-        <button id="extendBack" role="menuitem"><b>Extend back</b><span>Generate what happens before the selected clip</span></button>
-        <button id="extendForward" role="menuitem"><b>Extend forward</b><span>Generate what happens after the selected clip</span></button>
-        <button id="bridge" role="menuitem"><b>Bridge to next</b><span>Generate what leads from the selected clip into the start of the next one</span></button>
-        <button id="bridgeHold" role="menuitem"><b>Bridge into its movement</b><span>The same, holding more of the next clip's start: for a clip that starts in mid-movement</span></button>
-        <button id="merge" role="menuitem"><b>Merge with next</b><span>Replace the join with a generated crossing, keeping the scene's length</span></button>
+      <button id="generate" class="quiet menu-button" aria-haspopup="menu" popovertarget="generateMenu">生成<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+      <div id="generateMenu" class="menu" popover role="menu" aria-label="从所选片段生成">
+        <button id="editWithPrompt" role="menuitem"><b>按提示词修改</b><span>根据选中的视频生成新版本</span></button>
+        <button id="motionTransfer" role="menuitem"><b>动作迁移</b><span>让角色复现选中视频中的动作</span></button>
+        <button id="extendBack" role="menuitem"><b>向前补拍</b><span>生成选中片段之前发生的内容</span></button>
+        <button id="extendForward" role="menuitem"><b>向后续拍</b><span>生成选中片段之后发生的内容</span></button>
+        <button id="bridge" role="menuitem"><b>衔接下一段</b><span>生成选中片段到下一段开头之间的过渡</span></button>
+        <button id="bridgeHold" role="menuitem"><b>衔接下一段的动作</b><span>保留下一段更多的开头内容，适合开头已在动作中的片段</span></button>
+        <button id="merge" role="menuitem"><b>与下一段合并</b><span>生成过渡替换拼接点，保持场景原时长</span></button>
       </div>
-      <button id="addSound" class="quiet" title="Lay music, narration or another sound under the cut, on a lane of its own">Add sound</button>
-      <button id="addEffect" class="quiet" title="Add a clip drawn by code on the VFX lane, over the picture at the playhead">Add VFX</button>
-      <button id="addStyleMarker" class="quiet" title="Blend styles within one generated clip (experimental)">Style marker</button>
-      <button id="rate" class="quiet" title="Rate a range of the cut against a rubric with Gemini. Mark a range with I and O, or Shift-drag on the ruler">Rate</button>
+      <button id="addSound" class="quiet" title="在独立音轨上为剪辑添加音乐、旁白或其他声音">添加声音</button>
+      <button id="addEffect" class="quiet" title="在播放头位置的特效轨道上添加由代码绘制的片段，覆盖下方画面">添加特效</button>
+      <button id="addStyleMarker" class="quiet" title="在同一生成片段中衔接不同风格（实验功能）">风格标记</button>
+      <button id="rate" class="quiet" title="用 Gemini 按标准评估一段剪辑。用 I 和 O 或按住 Shift 拖动标尺来选范围。">评分</button>
       <div class="spacer"></div>
-      <button id="fit" class="quiet" title="Show the whole scene (\)">Fit</button>
-      <label class="zoom">Zoom <input id="zoom" type="range" min="0.1" max="12" step="0.1" value="3"></label>
+      <button id="fit" class="quiet" title="查看完整场景（\）">适应窗口</button>
+      <label class="zoom">缩放 <input id="zoom" type="range" min="0.1" max="12" step="0.1" value="3"></label>
     </div>
     <div class="tl-body" id="tlBody">
-      <div class="tl-heads"><div class="tl-head ruler-head"></div><div class="tl-head" title="Experimental style blends inside generated clips">Look</div><div class="tl-head" title="Clips drawn by code, over the picture below them">VFX</div><div class="tl-head">Picture</div><div class="tl-head" id="pictureSoundHead">Sound</div></div>
+      <div class="tl-heads"><div class="tl-head ruler-head"></div><div class="tl-head" title="在生成片段内尝试混合风格">风格</div><div class="tl-head" title="用代码绘制的片段，叠加在下方画面上">视觉特效</div><div class="tl-head">画面</div><div class="tl-head" id="pictureSoundHead">声音</div></div>
       <div class="tl-scroll" id="tlScroll">
         <div class="tl-content" id="tlContent">
           <div class="ruler" id="ruler"></div>
@@ -428,7 +428,7 @@
           <div class="lane x" id="laneX"></div>
           <div class="lane v" id="laneV"></div>
           <div class="lane a" id="laneA"></div>
-          <div class="range" id="range" hidden><span class="range-in">In</span><span class="range-out">Out</span></div>
+          <div class="range" id="range" hidden><span class="range-in">入点</span><span class="range-out">出点</span></div>
           <div class="drop-line" id="dropLine" hidden><span id="dropLineTime"></span></div>
           <div class="playhead" id="playhead"></div>
         </div>
@@ -438,7 +438,7 @@
 </div>
 
 <dialog id="inputReview" class="keys input-review" aria-labelledby="inputReviewTitle">
-  <div class="keys-head"><h2 id="inputReviewTitle"></h2><form method="dialog"><button class="quiet" autofocus>Close</button></form></div>
+  <div class="keys-head"><h2 id="inputReviewTitle"></h2><form method="dialog"><button class="quiet" autofocus>关闭</button></form></div>
   <img id="inputReviewImage" alt="">
   <div class="input-review-nav" id="inputReviewNav"></div>
 </dialog>
@@ -450,30 +450,30 @@
       <span id="castLightboxMeta" class="cast-lightbox-meta"></span>
     </div>
     <div class="cast-lightbox-tools">
-      <div class="cast-lightbox-zoom" role="group" aria-label="Zoom">
-        <button id="castLightboxZoomOut" class="icon-btn quiet" type="button" aria-label="Zoom out" title="Zoom out (-)">
+      <div class="cast-lightbox-zoom" role="group" aria-label="缩放">
+        <button id="castLightboxZoomOut" class="icon-btn quiet" type="button" aria-label="缩小" title="缩小（-）">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>
         </button>
-        <button id="castLightboxZoomReset" class="quiet small cast-lightbox-zoom-pct" type="button" title="Toggle Fit / 100% / 200% (0)">Fit</button>
-        <button id="castLightboxZoomIn" class="icon-btn quiet" type="button" aria-label="Zoom in" title="Zoom in (+)">
+        <button id="castLightboxZoomReset" class="quiet small cast-lightbox-zoom-pct" type="button" title="切换适应窗口、100% 和 200%（0）">适应窗口</button>
+        <button id="castLightboxZoomIn" class="icon-btn quiet" type="button" aria-label="放大" title="放大（+）">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>
         </button>
       </div>
       <span class="cast-lightbox-sep" aria-hidden="true"></span>
-      <button id="castLightboxMakeMain" class="quiet small" type="button" title="Promote this picture to Main (#1)">Make main</button>
-      <button id="castLightboxReplace" class="quiet small" type="button" title="Replace this picture with another file">Replace</button>
-      <button id="castLightboxRemove" class="quiet small danger-text" type="button" title="Remove this picture">Remove</button>
-      <button id="castLightboxClose" class="quiet" type="button" autofocus>Close</button>
+      <button id="castLightboxMakeMain" class="quiet small" type="button" title="将此图设为第 1 张主参考图">设为主图</button>
+      <button id="castLightboxReplace" class="quiet small" type="button" title="用其他文件替换此图">替换</button>
+      <button id="castLightboxRemove" class="quiet small danger-text" type="button" title="移除此图">移除</button>
+      <button id="castLightboxClose" class="quiet" type="button" autofocus>关闭</button>
     </div>
   </div>
   <div id="castLightboxStage" class="cast-lightbox-stage">
-    <button id="castLightboxPrev" class="cast-lightbox-nav prev" type="button" aria-label="Previous picture" title="Previous picture (Left)">
+    <button id="castLightboxPrev" class="cast-lightbox-nav prev" type="button" aria-label="上一张" title="上一张（Left）">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>
     </button>
     <div id="castLightboxCanvas" class="cast-lightbox-canvas">
       <img id="castLightboxImage" alt="" draggable="false">
     </div>
-    <button id="castLightboxNext" class="cast-lightbox-nav next" type="button" aria-label="Next picture" title="Next picture (Right)">
+    <button id="castLightboxNext" class="cast-lightbox-nav next" type="button" aria-label="下一张" title="下一张（Right）">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg>
     </button>
   </div>
@@ -481,167 +481,167 @@
 </dialog>
 
 <dialog id="models" class="keys models" aria-labelledby="modelsTitle">
-  <div class="keys-head"><h2 id="modelsTitle">Models</h2><button id="modelsClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="modelsTitle">模型</h2><button id="modelsClose" class="quiet">关闭</button></div>
   <div id="modelsBody" class="models-body"></div>
   <div id="modelsFoot" class="exporter-foot"></div>
 </dialog>
 <dialog id="panelDialog" class="keys panel-dialog" aria-labelledby="panelDialogTitle">
-  <div class="keys-head"><h2 id="panelDialogTitle"></h2><button id="panelDialogClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="panelDialogTitle"></h2><button id="panelDialogClose" class="quiet">关闭</button></div>
   <div id="panelDialogBody" class="panel-dialog-body"></div>
 </dialog>
 <dialog id="spriteMotionDialog" class="keys exporter" aria-labelledby="spriteMotionTitle">
   <form id="spriteMotionForm">
-    <div class="keys-head"><h2 id="spriteMotionTitle">Add animation</h2><button id="spriteMotionCancel" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="spriteMotionTitle">添加动画</h2><button id="spriteMotionCancel" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
-      <label class="field"><span>Animation name</span><input id="spriteMotionName" required maxlength="64" autocomplete="off" placeholder="Wing stretch"></label>
-      <label class="field"><span>Motion prompt</span><textarea id="spriteMotionPrompt" required rows="4" aria-describedby="spriteMotionHint" placeholder="Spreads both wings, holds, then folds them back to rest."></textarea></label>
-      <label class="check"><input id="spriteMotionLoop" type="checkbox"><span>Repeating cycle (a walk, a hover): cut one period at a steady speed, not a gesture played once</span></label>
-      <p class="hint" id="spriteMotionHint">Describe one loop. Each direction uses this prompt and its own facing.</p>
+      <label class="field"><span>动画名称</span><input id="spriteMotionName" required maxlength="64" autocomplete="off" placeholder="展翅"></label>
+      <label class="field"><span>动作提示词</span><textarea id="spriteMotionPrompt" required rows="4" aria-describedby="spriteMotionHint" placeholder="张开双翼，停顿片刻，然后收起双翼回到静止姿势。"></textarea></label>
+      <label class="check"><input id="spriteMotionLoop" type="checkbox"><span>循环动作，例如行走、悬停。按匀速剪出一个周期，避免只播放一次的手势。</span></label>
+      <p class="hint" id="spriteMotionHint">描述一个完整循环，各个方向共用此提示词，并保留自身朝向。</p>
     </div>
-    <div class="exporter-foot"><button id="spriteMotionSave" class="primary" type="submit">Add animation</button></div>
+    <div class="exporter-foot"><button id="spriteMotionSave" class="primary" type="submit">添加动画</button></div>
   </form>
 </dialog>
 <dialog id="spritePropDialog" class="keys exporter" aria-labelledby="spritePropTitle">
   <form id="spritePropForm">
-    <div class="keys-head"><h2 id="spritePropTitle">4 MP Prop &amp; Turnaround (H3-Image)</h2><button id="spritePropCancel" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="spritePropTitle">4 MP 道具 &amp; 角色多视图（H3-Image）</h2><button id="spritePropCancel" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
-      <label class="choice"><span>Workflow</span><select id="spritePropKind">
-        <option value="prop">Static prop (4 MP)</option>
-        <option value="state_variant">Paired state variant (unlit → lit)</option>
-        <option value="turnaround">Character turnaround plate</option>
+      <label class="choice"><span>工作流</span><select id="spritePropKind">
+        <option value="prop">静态道具（4 MP）</option>
+        <option value="state_variant">成对状态图（未点亮 → 已点亮）</option>
+        <option value="turnaround">角色多视图</option>
       </select></label>
-      <label class="field"><span>Asset name</span><input id="spritePropName" required maxlength="64" autocomplete="off" placeholder="stone_lantern"></label>
-      <label class="field"><span id="spritePropDescLabel">Prop description</span><textarea id="spritePropDescription" rows="3" placeholder="Mossy carved stone lantern with weathered roof and iron brackets."></textarea></label>
-      <label class="field"><span>Art style (optional — leave blank to match style reference)</span><input id="spritePropStyle" type="text" maxlength="400" autocomplete="off" placeholder="16-bit pixel art RPG sprite, crisp black pixel outlines, vibrant retro palette"></label>
+      <label class="field"><span>素材名称</span><input id="spritePropName" required maxlength="64" autocomplete="off" placeholder="stone_lantern"></label>
+      <label class="field"><span id="spritePropDescLabel">道具描述</span><textarea id="spritePropDescription" rows="3" placeholder="覆满苔藓的雕花石灯笼，带风化的顶盖和铁支架。"></textarea></label>
+      <label class="field"><span>美术风格（可选，留空即匹配风格参考图）</span><input id="spritePropStyle" type="text" maxlength="400" autocomplete="off" placeholder="16 位 RPG 像素画风，清晰的黑色像素轮廓与鲜艳的复古配色"></label>
       <div class="halves">
-        <label class="choice"><span>Native size (≥ 4 MP)</span><select id="spritePropSize">
-          <option value="square">Square · 2048×2048</option>
-          <option value="portrait">Portrait · 1664×2496</option>
-          <option value="landscape">Landscape · 2496×1664</option>
+        <label class="choice"><span>原生尺寸（≥ 4 MP）</span><select id="spritePropSize">
+          <option value="square">方形 · 2048×2048</option>
+          <option value="portrait">竖屏 · 1664×2496</option>
+          <option value="landscape">横屏 · 2496×1664</option>
         </select></label>
-        <label class="choice"><span>Style reference</span><select id="spritePropStyleRef"></select></label>
+        <label class="choice"><span>风格参考图</span><select id="spritePropStyleRef"></select></label>
       </div>
       <div id="spritePropBaseField" hidden>
-        <label class="choice"><span id="spritePropBaseLabel">Base prop image</span><select id="spritePropBaseRef"></select></label>
+        <label class="choice"><span id="spritePropBaseLabel">基本道具图</span><select id="spritePropBaseRef"></select></label>
         <div class="sprite-prop-upload">
-          <button id="spritePropUploadBase" class="quiet" type="button">Upload image…</button>
+          <button id="spritePropUploadBase" class="quiet" type="button">上传图片…</button>
           <span id="spritePropBaseStatus" class="hint"></span>
           <input id="spritePropBaseFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         </div>
       </div>
       <div id="spritePropOptions">
-        <label class="check"><input id="spritePropCanopy" type="checkbox"><span>Top-down canopy framing (trees &amp; foliage at 42°)</span></label>
-        <label class="field"><span>Target export size (optional)</span><input id="spritePropOutputSize" type="text" autocomplete="off" placeholder="160 or 256x288"></label>
+        <label class="check"><input id="spritePropCanopy" type="checkbox"><span>俯视树冠构图（树木和枝叶，42°）</span></label>
+        <label class="field"><span>目标导出尺寸（可选）</span><input id="spritePropOutputSize" type="text" autocomplete="off" placeholder="160 或 256x288"></label>
       </div>
       <div id="spritePropTurnaroundOptions" hidden>
         <div class="halves">
-          <label class="choice"><span>Target view</span><select id="spritePropView">
-            <option value="back">Back (N)</option>
-            <option value="side">Right side (E)</option>
-            <option value="left">Left side (W)</option>
-            <option value="front">Front (S)</option>
+          <label class="choice"><span>目标视角</span><select id="spritePropView">
+            <option value="back">背面（N）</option>
+            <option value="side">右侧（E）</option>
+            <option value="left">左侧（W）</option>
+            <option value="front">正面（S）</option>
           </select></label>
-          <label class="choice"><span>Proportions</span><select id="spritePropProportions">
-            <option value="adult">Standard</option>
-            <option value="chibi">Chibi · 2.5-head</option>
+          <label class="choice"><span>人物比例</span><select id="spritePropProportions">
+            <option value="adult">标准</option>
+            <option value="chibi">Q 版 · 2.5 头身</option>
           </select></label>
         </div>
-        <label class="field"><span>Held item (optional)</span><input id="spritePropHolding" type="text" maxlength="120" autocomplete="off" placeholder="a glowing crystal staff"></label>
+        <label class="field"><span>手持物（可选）</span><input id="spritePropHolding" type="text" maxlength="120" autocomplete="off" placeholder="一根发光的水晶法杖"></label>
       </div>
-      <p class="hint" id="spritePropHint">Renders at ≥ 4 MP with MiniMax-H3-Image, BiRefNet cutout and H3DefringeMatte into the project's props/ folder.</p>
+      <p class="hint" id="spritePropHint">使用 MiniMax-H3-Image 以至少 4 MP 渲染，使用 BiRefNet 抠像及 H3DefringeMatte 去边，结果保存在项目的 props/ 文件夹。</p>
       <div class="sprite-prop-gallery-wrap">
         <div class="sprite-prop-gallery-head">
-          <span>Generated props &amp; plates</span>
-          <button id="spritePropRefresh" class="quiet" type="button">Refresh</button>
+          <span>已生成的道具与多视图</span>
+          <button id="spritePropRefresh" class="quiet" type="button">刷新</button>
         </div>
         <div id="spritePropGallery" class="sprite-prop-gallery"></div>
       </div>
     </div>
-    <div class="exporter-foot"><span id="spritePropStatus" class="hint" role="status"></span><span class="spacer"></span><button id="spritePropQueue" class="primary" type="submit">Queue 4 MP render</button></div>
+    <div class="exporter-foot"><span id="spritePropStatus" class="hint" role="status"></span><span class="spacer"></span><button id="spritePropQueue" class="primary" type="submit">加入 4 MP 渲染队列</button></div>
   </form>
 </dialog>
 <dialog id="creator" class="keys exporter" aria-labelledby="creatorTitle">
   <form id="creatorForm" method="dialog">
-    <div class="keys-head"><h2 id="creatorTitle">New project</h2><button id="creatorClose" class="quiet" type="button">Close</button></div>
+    <div class="keys-head"><h2 id="creatorTitle">新建项目</h2><button id="creatorClose" class="quiet" type="button">关闭</button></div>
     <div class="exporter-body">
-      <label class="field"><span>Name</span><input id="creatorName" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Morning teaser"></label>
-      <label class="choice"><span>Format</span><select id="creatorFormat">
-        <option value="16:9" selected>Wide, 16:9</option>
-        <option value="9:16">Vertical, 9:16</option>
-        <option value="1:1">Square, 1:1</option>
+      <label class="field"><span>名称</span><input id="creatorName" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="清晨预告"></label>
+      <label class="choice"><span>画幅</span><select id="creatorFormat">
+        <option value="16:9" selected>横屏，16:9</option>
+        <option value="9:16">竖屏，9:16</option>
+        <option value="1:1">方形，1:1</option>
       </select></label>
-      <label id="creatorRatioField" class="field" hidden><span>Custom aspect ratio</span><input id="creatorRatio" type="text" placeholder="5:4"></label>
+      <label id="creatorRatioField" class="field" hidden><span>自定义画幅</span><input id="creatorRatio" type="text" placeholder="5:4"></label>
       <p id="creatorHint" class="hint" aria-live="polite"></p>
     </div>
-    <div class="exporter-foot"><span class="spacer"></span><button id="creatorGo" class="primary" type="submit">Create project</button></div>
+    <div class="exporter-foot"><span class="spacer"></span><button id="creatorGo" class="primary" type="submit">创建项目</button></div>
   </form>
 </dialog>
 <dialog id="sizeTarget" class="keys exporter" aria-labelledby="sizeTargetTitle">
   <form id="sizeTargetForm">
-    <div class="keys-head"><h2 id="sizeTargetTitle">Custom size</h2><button id="sizeCancel" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="sizeTargetTitle">自定义尺寸</h2><button id="sizeCancel" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
-      <label class="field"><span>Aspect ratio</span><input id="sizeRatio" required placeholder="4:3"></label>
-      <label class="choice"><span>Size by</span><select id="sizeMethod"><option value="longest_side">Longest side (pixels)</option><option value="megapixels">Megapixels</option></select></label>
-      <label class="field"><span>Target</span><input id="sizeValue" type="number" required></label>
+      <label class="field"><span>画幅</span><input id="sizeRatio" required placeholder="4:3"></label>
+      <label class="choice"><span>尺寸计算方式</span><select id="sizeMethod"><option value="longest_side">长边像素数</option><option value="megapixels">百万像素（MP）</option></select></label>
+      <label class="field"><span>目标</span><input id="sizeValue" type="number" required></label>
       <p class="hint" id="sizeResult" aria-live="polite"></p>
     </div>
-    <div class="exporter-foot"><button id="sizeApply" class="primary" type="submit">Apply size</button></div>
+    <div class="exporter-foot"><button id="sizeApply" class="primary" type="submit">应用尺寸</button></div>
   </form>
 </dialog>
 <dialog id="takeManager" class="keys exporter" aria-labelledby="takeManagerTitle">
   <form id="takeManagerForm">
-    <div class="keys-head"><h2 id="takeManagerTitle">Manage takes</h2><button id="takeManagerClose" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="takeManagerTitle">管理生成版本</h2><button id="takeManagerClose" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
       <div id="takeManagerList" class="take-manager-list"></div>
       <p id="takeManagerHint" class="hint" aria-live="polite"></p>
     </div>
-    <div class="exporter-foot"><button id="takeManagerRemove" class="quiet danger" type="submit">Remove selected</button></div>
+    <div class="exporter-foot"><button id="takeManagerRemove" class="quiet danger" type="submit">移除所选版本</button></div>
   </form>
 </dialog>
 <dialog id="takeDetails" class="keys exporter take-details-dialog" aria-labelledby="takeDetailsTitle">
   <div class="keys-head">
-    <h2 id="takeDetailsTitle">Take parameters</h2>
-    <label class="take-diff-toggle" id="takeDiffToggleWrap" hidden><input type="checkbox" id="takeDiffOnly"> Differences only</label>
-    <button id="takeDetailsClose" class="quiet" type="button">Close</button>
+    <h2 id="takeDetailsTitle">版本参数</h2>
+    <label class="take-diff-toggle" id="takeDiffToggleWrap" hidden><input type="checkbox" id="takeDiffOnly"> 仅显示差异</label>
+    <button id="takeDetailsClose" class="quiet" type="button">关闭</button>
   </div>
   <div id="takeDetailsBody" class="exporter-body take-details-body"></div>
   <div id="takeDetailsFoot" class="exporter-foot take-details-foot"></div>
 </dialog>
 <dialog id="asker" class="keys exporter" aria-labelledby="askerTitle">
   <form id="askerForm" method="dialog">
-    <div class="keys-head"><h2 id="askerTitle"></h2><button id="askerClose" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="askerTitle"></h2><button id="askerClose" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
-      <label class="field" id="askerField"><span id="askerLabel">Name</span><input id="askerInput" type="text" autocomplete="off" spellcheck="false" maxlength="64"></label>
+      <label class="field" id="askerField"><span id="askerLabel">名称</span><input id="askerInput" type="text" autocomplete="off" spellcheck="false" maxlength="64"></label>
       <p id="askerNote" class="hint"></p>
     </div>
     <div class="exporter-foot"><span class="spacer"></span><button id="askerGo" class="primary" type="submit"></button></div>
   </form>
 </dialog>
 <dialog id="storage" class="keys exporter" aria-labelledby="storageTitle">
-  <div class="keys-head"><h2 id="storageTitle">Project storage</h2><button id="storageClose" class="quiet" autofocus>Close</button></div>
+  <div class="keys-head"><h2 id="storageTitle">项目存储</h2><button id="storageClose" class="quiet" autofocus>关闭</button></div>
   <div class="exporter-body">
     <p id="storageSummary" class="exporter-summary"></p>
-    <div class="packer-levels" role="radiogroup" aria-label="Cached latents to clear">
-      <label class="packer-level"><input id="storageUnused" name="storageScope" type="radio" checked disabled><span><b>Unused cached latents</b><small>Only files this project no longer references.</small></span><span id="storageUnusedSize" class="packer-size"></span></label>
-      <label class="packer-level"><input id="storageAll" name="storageScope" type="radio" disabled><span><b>All cached latents</b><small>Includes files for takes still in this project.</small></span><span id="storageAllSize" class="packer-size"></span></label>
+    <div class="packer-levels" role="radiogroup" aria-label="要清理的潜变量缓存">
+      <label class="packer-level"><input id="storageUnused" name="storageScope" type="radio" checked disabled><span><b>未使用的潜变量缓存</b><small>仅清除此项目已不再引用的文件。</small></span><span id="storageUnusedSize" class="packer-size"></span></label>
+      <label class="packer-level"><input id="storageAll" name="storageScope" type="radio" disabled><span><b>所有潜变量缓存</b><small>包括此项目仍在使用的版本缓存。</small></span><span id="storageAllSize" class="packer-size"></span></label>
     </div>
-    <p id="storageImpact" class="hint" hidden>Extensions will use frames from the rendered video. To finish a whole draft from saved latents, render a new draft first.</p>
+    <p id="storageImpact" class="hint" hidden>延长片段时将使用已渲染视频的帧。若要基于潜变量生成整段成片，请先重新渲染草稿。</p>
     <p id="storageStatus" class="hint" role="status"></p>
   </div>
-  <div class="exporter-foot"><button id="storageRefresh" class="quiet">Refresh</button><span class="spacer"></span><button id="storageClear" class="primary danger" disabled>Clear unused files</button></div>
+  <div class="exporter-foot"><button id="storageRefresh" class="quiet">刷新</button><span class="spacer"></span><button id="storageClear" class="primary danger" disabled>清理未使用的文件</button></div>
 </dialog>
 <dialog id="packer" class="keys exporter" aria-labelledby="packerTitle">
-  <div class="keys-head"><h2 id="packerTitle">Download the project</h2><button id="packerClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="packerTitle">下载项目</h2><button id="packerClose" class="quiet">关闭</button></div>
   <div class="exporter-body">
-    <p class="packer-lead">One zip to open this project again with <b>Open a project zip</b>, here or on another machine.</p>
-    <div id="packerLevels" class="packer-levels" role="radiogroup" aria-label="What the zip holds"></div>
+    <p class="packer-lead">下载 ZIP 后，可在本机或其他电脑通过<b>打开项目 ZIP</b>继续编辑。</p>
+    <div id="packerLevels" class="packer-levels" role="radiogroup" aria-label="ZIP 包含的内容"></div>
     <p id="packerResult" class="hint" aria-live="polite"></p>
   </div>
-  <div class="exporter-foot"><span class="spacer"></span><button id="packerGo" class="primary">Download</button></div>
+  <div class="exporter-foot"><span class="spacer"></span><button id="packerGo" class="primary">下载</button></div>
 </dialog>
 
 <dialog id="opener" class="keys exporter" aria-labelledby="openerTitle">
-  <div class="keys-head"><h2 id="openerTitle">Opening the project</h2><button id="openerCancel" class="quiet">Cancel</button></div>
+  <div class="keys-head"><h2 id="openerTitle">正在打开项目</h2><button id="openerCancel" class="quiet">取消</button></div>
   <div class="exporter-body">
     <p id="openerFile" class="exporter-summary"></p>
     <div class="opener-bar" role="progressbar" aria-labelledby="openerTitle" aria-valuemin="0" aria-valuemax="100"><i id="openerFill"></i></div>
@@ -651,15 +651,15 @@
 
 <dialog id="promptEdit" class="keys exporter" aria-labelledby="promptEditTitle">
   <form id="promptEditForm">
-    <div class="keys-head"><h2 id="promptEditTitle">Edit with prompt</h2><button id="promptEditCancel" class="quiet" type="button">Cancel</button></div>
+    <div class="keys-head"><h2 id="promptEditTitle">按提示词修改</h2><button id="promptEditCancel" class="quiet" type="button">取消</button></div>
     <div class="exporter-body">
       <p id="promptEditRange" class="exporter-summary"></p>
-      <label class="field"><span id="promptEditTextLabel">What should change?</span><textarea id="promptEditText" rows="4" maxlength="12000" required autofocus data-cast-mention="visual" placeholder="Turn the scene into black and white. Keep the same framing and movement."></textarea></label>
-      <label class="field"><span id="promptEditImageLabel">Replacement first frame (optional)</span><input id="promptEditFirst" type="file" accept="image/png,image/jpeg,image/webp"></label>
-      <label class="choice"><span>Render quality</span><select id="promptEditQuality"><option value="draft">Draft</option><option value="final">Final</option></select></label>
-      <p id="promptEditStatus" class="hint" aria-live="polite">The edit appears in Takes and keeps the source audio.</p>
+      <label class="field"><span id="promptEditTextLabel">需要修改什么？</span><textarea id="promptEditText" rows="4" maxlength="12000" required autofocus data-cast-mention="visual" placeholder="将画面改成黑白，保持原有构图和动作。"></textarea></label>
+      <label class="field"><span id="promptEditImageLabel">替换首帧（可选）</span><input id="promptEditFirst" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <label class="choice"><span>渲染质量</span><select id="promptEditQuality"><option value="draft">草稿</option><option value="final">成片</option></select></label>
+      <p id="promptEditStatus" class="hint" aria-live="polite">修改后的视频会加入生成版本，并保留源视频的声音。</p>
     </div>
-    <div class="exporter-foot"><span class="spacer"></span><button id="promptEditRender" class="primary" type="submit">Render new take</button></div>
+    <div class="exporter-foot"><span class="spacer"></span><button id="promptEditRender" class="primary" type="submit">渲染新版本</button></div>
   </form>
 </dialog>
 
@@ -667,32 +667,32 @@
   <form id="motionDialogForm" class="motion-dialog-form">
     <div class="keys-head">
       <div class="motion-head-title">
-        <h2 id="motionDialogTitle">Motion transfer</h2>
+        <h2 id="motionDialogTitle">动作迁移</h2>
         <p id="motionDialogRange" class="motion-dialog-range"></p>
       </div>
-      <button id="motionDialogCancel" class="quiet" type="button">Cancel</button>
+      <button id="motionDialogCancel" class="quiet" type="button">取消</button>
     </div>
     <div class="exporter-body motion-dialog-body">
-      <section id="motionModelsPanel" class="motion-models" hidden aria-label="Motion transfer models">
-        <div class="motion-models-head"><b id="motionModelsTitle">Motion models</b><span id="motionModelsSummary" class="hint"></span></div>
+      <section id="motionModelsPanel" class="motion-models" hidden aria-label="动作迁移模型">
+        <div class="motion-models-head"><b id="motionModelsTitle">动作模型</b><span id="motionModelsSummary" class="hint"></span></div>
         <ul id="motionModelsList" class="setup-files motion-models-list"></ul>
         <div id="motionModelsProgress" class="setup-overall" hidden>
-          <div class="opener-bar" role="progressbar" aria-label="Motion model download" aria-valuemin="0" aria-valuemax="100"><i id="motionModelsFill"></i></div>
+          <div class="opener-bar" role="progressbar" aria-label="动作模型下载" aria-valuemin="0" aria-valuemax="100"><i id="motionModelsFill"></i></div>
           <p id="motionModelsProgressText" class="setup-progress" aria-live="polite"></p>
         </div>
         <div class="motion-models-actions">
-          <button id="motionModelsDownload" class="quiet" type="button">Download missing models</button>
-          <button id="motionModelsStop" class="quiet" type="button" hidden>Stop</button>
+          <button id="motionModelsDownload" class="quiet" type="button">下载缺失模型</button>
+          <button id="motionModelsStop" class="quiet" type="button" hidden>停止</button>
           <span id="motionModelsHint" class="hint"></span>
         </div>
       </section>
       <div class="field motion-char-field">
         <div class="motion-field-head">
-          <span>Character</span>
-          <button id="motionCharPickBtn" class="quiet small" type="button">Upload image…</button>
+          <span>角色</span>
+          <button id="motionCharPickBtn" class="quiet small" type="button">上传图片…</button>
         </div>
-        <div id="motionCastPicker" class="motion-cast-list" role="radiogroup" aria-label="Choose a cast member or upload an image"></div>
-        <div id="motionCharDrop" class="motion-char-drop" tabindex="0" role="button" aria-label="Choose or drop a character reference image">
+        <div id="motionCastPicker" class="motion-cast-list" role="radiogroup" aria-label="选择已有角色或上传图片"></div>
+        <div id="motionCharDrop" class="motion-char-drop" tabindex="0" role="button" aria-label="选择或拖入角色参考图">
           <input id="motionCharFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
           <div id="motionCharPreview" class="motion-char-preview" hidden>
             <img id="motionCharThumb" alt="">
@@ -700,103 +700,103 @@
               <b id="motionCharName"></b>
               <small id="motionCharSub"></small>
             </div>
-            <button id="motionCharClear" class="quiet small" type="button">Clear</button>
+            <button id="motionCharClear" class="quiet small" type="button">清空</button>
           </div>
           <div id="motionCharEmpty" class="motion-char-empty">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V6m0 0-4 4m4-4 4 4M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/></svg>
-            <span>Drop a character image here, or click to browse</span>
-            <small>PNG, JPEG or WebP</small>
+            <span>拖入角色图片，或单击选择文件</span>
+            <small>PNG、JPEG 或 WebP</small>
           </div>
         </div>
       </div>
       <div class="halves">
-        <label class="choice"><span>Transfer mode</span><select id="motionMode"><option value="replace">Replace character in scene</option><option value="rescene">New scene &amp; outfit (re-scene)</option><option value="choreography">New scene from pose (skeleton only)</option></select></label>
-        <label class="choice" id="motionStyleField"><span>Character style</span><select id="motionStyle"><option value="auto">Auto (detect from image)</option><option value="photoreal">Match scene lighting (photoreal)</option><option value="preserve">Keep reference style (anime / 2D)</option></select></label>
+        <label class="choice"><span>迁移模式</span><select id="motionMode"><option value="replace">替换画面中的人物</option><option value="rescene">新场景与服装（重新布景）</option><option value="choreography">从姿态生成新场景（仅骨架）</option></select></label>
+        <label class="choice" id="motionStyleField"><span>角色风格</span><select id="motionStyle"><option value="auto">自动（根据图片检测）</option><option value="photoreal">匹配场景光线（写实）</option><option value="preserve">保持参考图风格（动漫 / 2D）</option></select></label>
       </div>
       <div class="halves">
-        <label class="choice"><span>Render quality</span><select id="motionQuality"><option value="realism_fast">Natural Skin · Fast (1088p)</option><option value="realism">Natural Skin · Max (1088p)</option><option value="fast_sharp">Fast Sharp (768p + RelayVSR 2×)</option><option value="draft">Draft (quick preview)</option><option value="final">Classic Final</option><option value="sharp">Classic Sharp (544p + RelayVSR 2×)</option></select></label>
-        <label class="choice" id="motionPlacementField"><span>Timeline</span><select id="motionPlacement"><option value="clips">Keep in Clips (don't change cut)</option><option value="replace">Replace selected clip in place</option></select></label>
+        <label class="choice"><span>渲染质量</span><select id="motionQuality"><option value="realism_fast">自然肤质 · 快速（1088p）</option><option value="realism">自然肤质 · 最高质量（1088p）</option><option value="fast_sharp">快速锐化（768p + RelayVSR 2×）</option><option value="draft">草稿（快速预览）</option><option value="final">经典成片</option><option value="sharp">经典锐化（544p + RelayVSR 2×）</option></select></label>
+        <label class="choice" id="motionPlacementField"><span>时间线</span><select id="motionPlacement"><option value="clips">仅保存在片段列表，保留当前剪辑</option><option value="replace">直接替换所选片段</option></select></label>
       </div>
-      <label class="field"><span id="motionNotesLabel">Character / scene notes (optional)</span><textarea id="motionNotes" rows="2" maxlength="12000" data-cast-mention="visual" placeholder="Brief hair, outfit, or lighting note for close-ups…"></textarea></label>
+      <label class="field"><span id="motionNotesLabel">角色或场景说明（可选）</span><textarea id="motionNotes" rows="2" maxlength="12000" data-cast-mention="visual" placeholder="简要描述特写中的发型、服装或光线…"></textarea></label>
       <details class="motion-advanced" id="motionAdvanced">
-        <summary>Advanced</summary>
+        <summary>高级</summary>
         <div class="motion-advanced-body">
           <div class="halves" id="motionRangeFields">
-            <label class="field"><span>In frame</span><input id="motionIn" type="number" min="0" step="1" value="0"></label>
-            <label class="field"><span>Out frame</span><input id="motionOut" type="number" min="48" step="1" value="124"></label>
+            <label class="field"><span>起始帧</span><input id="motionIn" type="number" min="0" step="1" value="0"></label>
+            <label class="field"><span>结束帧</span><input id="motionOut" type="number" min="48" step="1" value="124"></label>
           </div>
-          <label class="field" id="motionStrengthField"><span id="motionStrengthLabel">Pose reinforcement (0 = fast video-ref) <output id="motionStrengthValue" for="motionStrength">0.0</output></span><input id="motionStrength" type="range" min="0" max="2" step="0.05" value="0"></label>
-          <label class="field" id="motionSwapLoraField"><span>Character Swap LoRA <output id="motionSwapLoraValue" for="motionSwapLora">0.5</output></span><input id="motionSwapLora" type="range" min="0" max="1.5" step="0.05" value="0.5"></label>
-          <label class="check" id="motionIsolateField"><input id="motionIsolate" type="checkbox" checked><span>Strip background from character reference (SAM3)</span></label>
-          <label class="check" id="motionPlateField"><input id="motionPlate" type="checkbox" checked><span>Keep exact source background (zero-halo plate)</span></label>
-          <button id="motionModelsToggle" class="quiet" type="button">Manage optional motion models…</button>
+          <label class="field" id="motionStrengthField"><span id="motionStrengthLabel">姿态强化（0 表示快速视频参考） <output id="motionStrengthValue" for="motionStrength">0.0</output></span><input id="motionStrength" type="range" min="0" max="2" step="0.05" value="0"></label>
+          <label class="field" id="motionSwapLoraField"><span>人物替换 LoRA <output id="motionSwapLoraValue" for="motionSwapLora">0.5</output></span><input id="motionSwapLora" type="range" min="0" max="1.5" step="0.05" value="0.5"></label>
+          <label class="check" id="motionIsolateField"><input id="motionIsolate" type="checkbox" checked><span>移除角色参考图背景（SAM3）</span></label>
+          <label class="check" id="motionPlateField"><input id="motionPlate" type="checkbox" checked><span>完全保留原视频背景（无光晕）</span></label>
+          <button id="motionModelsToggle" class="quiet" type="button">管理可选动作模型…</button>
         </div>
       </details>
     </div>
     <div class="exporter-foot">
       <p id="motionDialogStatus" class="motion-foot-status" aria-live="polite"></p>
-      <button id="motionDialogSubmit" class="primary" type="submit">Create &amp; render</button>
+      <button id="motionDialogSubmit" class="primary" type="submit">创建并渲染</button>
     </div>
   </form>
 </dialog>
 
 <dialog id="cropper" class="keys exporter" aria-labelledby="cropTitle">
   <form method="dialog">
-    <div class="keys-head"><h2 id="cropTitle">Crop and reframe</h2><button class="quiet" value="cancel">Cancel</button></div>
+    <div class="keys-head"><h2 id="cropTitle">裁切与重新构图</h2><button class="quiet" value="cancel">取消</button></div>
     <div class="exporter-body">
       <div id="cropStage"><video id="cropSource" playsinline muted></video>
-        <div id="cropBox" tabindex="0" aria-label="Crop position. Drag or use the arrow keys."><span id="cropHandle"></span></div>
+        <div id="cropBox" tabindex="0" aria-label="裁切位置。拖动或使用方向键。"><span id="cropHandle"></span></div>
       </div>
-      <p class="hint">Drag the frame to move it. Drag its corner or use Zoom to resize.</p>
-      <label class="crop-zoom">Zoom <input id="cropZoom" type="range" min="1" max="8" step="0.01"><output id="cropValue"></output></label>
-      <p id="cropError" class="hint" hidden>The source picture could not be loaded.</p>
+      <p class="hint">拖动边框移动位置，拖动边角或用缩放控件调整大小。</p>
+      <label class="crop-zoom">缩放 <input id="cropZoom" type="range" min="1" max="8" step="0.01"><output id="cropValue"></output></label>
+      <p id="cropError" class="hint" hidden>无法载入原图。</p>
     </div>
-    <div class="exporter-foot"><button id="cropReset" type="button" class="quiet">Reset framing</button><span class="spacer"></span><button class="primary" value="apply">Apply crop</button></div>
+    <div class="exporter-foot"><button id="cropReset" type="button" class="quiet">重置构图</button><span class="spacer"></span><button class="primary" value="apply">应用裁切</button></div>
   </form>
 </dialog>
 <dialog id="exporter" class="keys exporter" aria-labelledby="exporterTitle">
-  <div class="keys-head"><h2 id="exporterTitle">Export the cut</h2><button id="exporterClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="exporterTitle">导出剪辑</h2><button id="exporterClose" class="quiet">关闭</button></div>
   <div class="exporter-body">
     <p id="exporterSummary" class="exporter-summary"></p>
-    <label class="choice" id="exporterSpanRow" hidden><span>Export</span><select id="exporterSpan"><option value="all">Whole timeline</option><option value="range">Marked range</option></select></label>
+    <label class="choice" id="exporterSpanRow" hidden><span>导出</span><select id="exporterSpan"><option value="all">整条时间线</option><option value="range">已标记范围</option></select></label>
     <ul id="exporterNotes" class="exporter-notes"></ul>
-    <label class="field"><span>File name</span><input id="exporterName" type="text" autocomplete="off" spellcheck="false"></label>
+    <label class="field"><span>文件名</span><input id="exporterName" type="text" autocomplete="off" spellcheck="false"></label>
     <div class="halves">
-      <label class="choice"><span>Size</span><select id="exporterScale"></select></label>
-      <label class="choice"><span>Quality</span><select id="exporterQuality">
-        <option value="best">Best, the largest file</option>
-        <option value="high" selected>High</option>
-        <option value="small">Smaller file</option>
+      <label class="choice"><span>尺寸</span><select id="exporterScale"></select></label>
+      <label class="choice"><span>质量</span><select id="exporterQuality">
+        <option value="best">最佳画质（文件最大）</option>
+        <option value="high" selected>高</option>
+        <option value="small">文件较小</option>
       </select></label>
     </div>
-    <label class="check"><input id="exporterDownload" type="checkbox" checked><span>Download it to this computer when it is done</span></label>
+    <label class="check"><input id="exporterDownload" type="checkbox" checked><span>完成后下载到此电脑</span></label>
     <p id="exporterResult" class="hint" aria-live="polite"></p>
   </div>
-  <div class="exporter-foot"><a id="exporterLink" class="quiet button" hidden download>Download again</a><span class="spacer"></span><button id="exporterGo" class="primary">Export</button></div>
+  <div class="exporter-foot"><a id="exporterLink" class="quiet button" hidden download>重新下载</a><span class="spacer"></span><button id="exporterGo" class="primary">导出</button></div>
 </dialog>
 <dialog id="rater" class="keys exporter rater" aria-labelledby="raterTitle">
-  <div class="keys-head"><h2 id="raterTitle">Rate a range</h2><button id="raterClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="raterTitle">为选中范围评分</h2><button id="raterClose" class="quiet">关闭</button></div>
   <div class="exporter-body">
     <p id="raterSummary" class="exporter-summary"></p>
-    <p class="hint">This sends that part of the cut, at half size, to Google's Gemini with your own API key. It is deleted there once it is rated. Each criterion comes back as a level, with how sure the model is.</p>
+    <p class="hint">将选中片段缩小到一半尺寸后，使用你的 API 密钥发送给 Google Gemini。评分后会从 Gemini 删除该片段。结果包含每个评分项的等级和模型置信度。</p>
     <div id="raterKey" class="rater-key"></div>
     <div id="raterRows" class="rater-rows" aria-live="polite"></div>
     <p id="raterResult" class="hint" aria-live="polite"></p>
     <div id="raterPast" class="rater-past"></div>
   </div>
-  <div class="exporter-foot"><span class="spacer"></span><button id="raterGo" class="primary">Rate</button></div>
+  <div class="exporter-foot"><span class="spacer"></span><button id="raterGo" class="primary">评分</button></div>
 </dialog>
 <dialog id="writerSetup" class="keys exporter" aria-labelledby="writerSetupTitle">
-  <div class="keys-head"><h2 id="writerSetupTitle">Writing with a language model</h2><button id="writerSetupClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="writerSetupTitle">用语言模型辅助创作</h2><button id="writerSetupClose" class="quiet">关闭</button></div>
   <div class="exporter-body">
-    <p class="hint">Rewrite and Write shots send to the model you choose: the project's look and language, the cast's names, descriptions and pictures, the clips' text, and any picture you add. No sound. A model run by this ComfyUI keeps it on this machine; any other provider is called from this browser. These settings, any key included, stay in this browser and are never saved in a project.</p>
+    <p class="hint">改写或编写镜头时，会把项目风格和语言、角色的名字与描述和图片、片段文案及补充图片发送给所选模型，音频不发送。使用本机 ComfyUI 模型时数据留在本机，其他服务由浏览器直接调用。设置和密钥只保存在浏览器中，不写入项目。</p>
     <div id="writerSetupFields"></div>
     <p id="writerSetupResult" class="hint" aria-live="polite"></p>
   </div>
-  <div class="exporter-foot"><button id="writerSetupTest" class="quiet">Test</button><span class="spacer"></span><button id="writerSetupSave" class="primary">Save</button></div>
+  <div class="exporter-foot"><button id="writerSetupTest" class="quiet">测试</button><span class="spacer"></span><button id="writerSetupSave" class="primary">保存</button></div>
 </dialog>
 <dialog id="writer" class="keys exporter writer" aria-labelledby="writerTitle">
-  <div class="keys-head"><h2 id="writerTitle"></h2><button id="writerClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="writerTitle"></h2><button id="writerClose" class="quiet">关闭</button></div>
   <div class="exporter-body">
     <div id="writerAsk"></div>
     <p id="writerResult" class="hint" aria-live="polite"></p>
@@ -805,65 +805,65 @@
   <div class="exporter-foot"><button id="writerGo" class="quiet"></button><span class="spacer"></span><button id="writerUse" class="primary" disabled></button></div>
 </dialog>
 <dialog id="picker" class="keys picker" aria-labelledby="pickerTitle">
-  <div class="keys-head"><h2 id="pickerTitle">Add a LoRA</h2><button id="pickerClose" class="quiet">Close</button></div>
-  <div class="picker-search"><input id="pickerSearch" type="search" autocomplete="off" spellcheck="false" aria-label="Search"><span id="pickerCount" class="count"></span></div>
+  <div class="keys-head"><h2 id="pickerTitle">添加 LoRA</h2><button id="pickerClose" class="quiet">关闭</button></div>
+  <div class="picker-search"><input id="pickerSearch" type="search" autocomplete="off" spellcheck="false" aria-label="搜索"><span id="pickerCount" class="count"></span></div>
   <div id="pickerList" class="picker-list" role="listbox" aria-labelledby="pickerTitle"></div>
   <p id="pickerHint" class="hint"></p>
 </dialog>
 <dialog id="setup" class="keys exporter setup" aria-labelledby="setupTitle">
-  <div class="keys-head"><h2 id="setupTitle">Get the models</h2><button id="setupClose" class="quiet">Not now</button></div>
+  <div class="keys-head"><h2 id="setupTitle">获取模型</h2><button id="setupClose" class="quiet">稍后</button></div>
   <div class="exporter-body">
     <p id="setupLead" class="packer-lead"></p>
-    <ul id="setupFiles" class="setup-files" aria-label="Model files"></ul>
+    <ul id="setupFiles" class="setup-files" aria-label="模型文件"></ul>
     <div id="setupOverall" class="setup-overall" hidden>
-      <div class="opener-bar" role="progressbar" aria-label="All files" aria-valuemin="0" aria-valuemax="100"><i id="setupFill"></i></div>
+      <div class="opener-bar" role="progressbar" aria-label="所有文件" aria-valuemin="0" aria-valuemax="100"><i id="setupFill"></i></div>
       <p id="setupProgress" class="setup-progress" aria-live="polite"></p>
     </div>
     <p id="setupManual" class="hint" hidden></p>
     <p id="setupTerms" class="hint setup-terms"></p>
     <p id="setupResult" class="hint" aria-live="polite"></p>
   </div>
-  <div class="exporter-foot"><button id="setupStop" class="quiet" hidden>Stop</button><span class="spacer"></span><button id="setupGo" class="primary">Download</button></div>
+  <div class="exporter-foot"><button id="setupStop" class="quiet" hidden>停止</button><span class="spacer"></span><button id="setupGo" class="primary">下载</button></div>
 </dialog>
 <dialog id="keys" class="keys" aria-labelledby="keysTitle">
-  <div class="keys-head"><h2 id="keysTitle">Keyboard shortcuts</h2><button id="keysClose" class="quiet">Close</button></div>
+  <div class="keys-head"><h2 id="keysTitle">键盘快捷键</h2><button id="keysClose" class="quiet">关闭</button></div>
   <dl>
-    <dt>Space</dt><dd>Play or pause</dd>
-    <dt>J, K, L</dt><dd>Back one second, pause, play</dd>
-    <dt>Left, Right</dt><dd>One frame. Hold Shift for one second</dd>
-    <dt>Up, Down</dt><dd>Previous or next edit</dd>
-    <dt>Home, End</dt><dd>Start or end of the scene</dd>
-    <dt>S</dt><dd>Split at the playhead</dd>
-    <dt>N</dt><dd>Write a note on the frame in the viewer: pin, box or draw on it. With a range marked by I and O, the note covers the range</dd>
-    <dt>Esc</dt><dd>Select nothing</dd>
-    <dt>Tab, Enter</dt><dd>Reach a clip or a sound on the timeline, and select it</dd>
-    <dt>Shift+F10</dt><dd>Open actions for the focused item. Arrow keys move through actions and Escape returns to the item.</dd>
-    <dt>Delete</dt><dd>On the timeline, remove a clip from it, or close a selected gap. In the Clips panel, delete the clip or bin</dd>
-    <dt>Shift+Delete</dt><dd>Remove a clip from the timeline and close the space</dd>
-    <dt>I and O</dt><dd>Mark In at the playhead and Out after that frame. Loop repeats this range. Shift-drag on the ruler marks a range too; Esc clears it</dd>
-    <dt>[ and ]</dt><dd>Flip between takes of the selected clip</dd>
-    <dt>, and .</dt><dd>Slip the selected clip: show an earlier or a later part of its take, without moving it. With Shift, half a second</dd>
-    <dt>Alt+drag</dt><dd>Slip a clip on the timeline</dd>
-    <dt>Ctrl+wheel</dt><dd>Zoom the timeline at the pointer</dd>
-    <dt>\</dt><dd>Fit the whole scene</dd>
-    <dt>Ctrl+Z, Ctrl+Shift+Z</dt><dd>Undo, redo</dd>
-    <dt>?</dt><dd>Show this list</dd>
+    <dt>Space</dt><dd>播放或暂停</dd>
+    <dt>J, K, L</dt><dd>后退一秒、暂停或播放</dd>
+    <dt>Left, Right</dt><dd>移动一帧，按住 Shift 则移动一秒</dd>
+    <dt>Up, Down</dt><dd>跳到上一个或下一个剪辑点</dd>
+    <dt>Home, End</dt><dd>跳到场景开头或结尾</dd>
+    <dt>S</dt><dd>在播放头处切开</dd>
+    <dt>N</dt><dd>为预览中的当前帧添加点、框或手绘标记。若已用 I 和 O 标记范围，批注适用于整个范围。</dd>
+    <dt>Esc</dt><dd>取消选择</dd>
+    <dt>Tab, Enter</dt><dd>将焦点移到时间线的片段或声音，然后选中</dd>
+    <dt>Shift+F10</dt><dd>打开焦点项的操作菜单。用方向键选择，按 Esc 回到该项。</dd>
+    <dt>Delete</dt><dd>从时间线移除片段或合上所选空隙。在片段面板中删除片段或素材夹。</dd>
+    <dt>Shift+Delete</dt><dd>从时间线删除片段并合上空隙</dd>
+    <dt>I and O</dt><dd>在播放头处设入点，在当前帧之后设出点。开启循环后重复播放此范围。也可按住 Shift 拖动标尺选取范围，按 Esc 清除。</dd>
+    <dt>[ and ]</dt><dd>切换所选片段的生成版本</dd>
+    <dt>, and .</dt><dd>保持片段位置，改用同一版本中更早或更晚的内容。按住 Shift 以半秒为单位滑移。</dd>
+    <dt>Alt+drag</dt><dd>滑移片段的源内容</dd>
+    <dt>Ctrl+wheel</dt><dd>以指针位置为中心缩放时间线</dd>
+    <dt>\</dt><dd>适应完整场景</dd>
+    <dt>Ctrl+Z, Ctrl+Shift+Z</dt><dd>撤销、重做</dd>
+    <dt>?</dt><dd>显示此列表</dd>
   </dl>
-  <h3 class="keys-subhead">Sprites workspace</h3>
+  <h3 class="keys-subhead">精灵动画工作区</h3>
   <dl>
-    <dt>Space</dt><dd>Play or pause the sprite preview</dd>
-    <dt>[ and ] · , and .</dt><dd>Step to the previous or next pose</dd>
-    <dt>1–9</dt><dd>Jump directly to a pose frame</dd>
-    <dt>Scroll · + / −</dt><dd>Zoom smoothly into the pointer</dd>
-    <dt>Drag · Double-click</dt><dd>Pan in Inspect mode · toggle Fit and close-up zoom at the pointer</dd>
-    <dt>0</dt><dd>Reset view to Fit</dd>
-    <dt>H · O · P · R</dt><dd>Toggle HD 256, Onion skin, Pivot &amp; bounds, or Pinned reference</dd>
-    <dt>F</dt><dd>Toggle Fix pose mode (AI inpaint, alpha brush, ±1 frame nudge). Hold Space or middle-drag to pan while painting; Esc exits</dd>
-    <dt>M</dt><dd>Switch between Inspect mode and Walk mode</dd>
-    <dt>W A S D · Arrows</dt><dd>Walk the character around the floor in Walk mode</dd>
+    <dt>Space</dt><dd>播放或暂停精灵预览</dd>
+    <dt>[ and ] · , and .</dt><dd>切换到上一个或下一个姿势</dd>
+    <dt>1–9</dt><dd>直接跳到某个姿势帧</dd>
+    <dt>Scroll · + / −</dt><dd>以指针位置为中心平滑缩放</dd>
+    <dt>Drag · Double-click</dt><dd>在查看模式平移画面，或在适应窗口和光标位置的近景之间切换</dd>
+    <dt>0</dt><dd>恢复适应窗口</dd>
+    <dt>H · O · P · R</dt><dd>切换高清 256、帧叠显、锚点和边界或固定参考图</dd>
+    <dt>F</dt><dd>切换姿势修正模式（AI 局部重绘、透明度画笔、±1 帧微调）。涂绘时可按住 Space 或拖动鼠标中键平移，按 Esc 退出。</dd>
+    <dt>M</dt><dd>在查看模式和移动模式间切换</dd>
+    <dt>W A S D · Arrows</dt><dd>在移动模式下让角色在地面移动</dd>
   </dl>
 </dialog>
 <div id="toast" class="toasts"></div>
-<script type="module" src="/h3take/editor-files/editor.js?v=__VERSION__"></script>
+<script type="module" src="./editor-files/editor.js?v=__VERSION__"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@ test("named motions keep separate direction slots and use each take's recorded a
   assert.deepEqual(spriteSlots(project, "herald", "rpg", "custom").NE, { clips: [legacy], takes: [] });
 });
 
-test("sprite v2 config, custom export tile sizes, webp toggle and 4 MP prop payloads", () => {
+test("sprite v2 config, custom export tile sizes, webp toggle and 4 MP 道具 payloads", () => {
   assert.equal(defaultCanvasForCamera("rpg"), "square");
   assert.equal(defaultCanvasForCamera("level"), "portrait");
   assert.equal(defaultCanvasForCamera("overhead"), "portrait");
@@ -517,19 +517,19 @@ test("managed render queue merges live progress, external ComfyUI jobs, props an
   assert.equal(sum.runningCount, 1);
   assert.equal(sum.pendingCount, 3);
   assert.equal(sum.failedCount, 1);
-  assert.equal(sum.label, "Mantis · run · E · 50% · +3 queued");
-  assert.equal(sum.summary, "1 running · 3 waiting");
+  assert.equal(sum.label, "Mantis · run · E · 50% · 另有 3 项排队");
+  assert.equal(sum.summary, "1 项运行中 · 3 项等待");
 
-  assert.deepEqual(formatJobMeta(merged.running[0], "mascots"), ["Sprite draft", "E", "512×512", "39f"]);
-  assert.deepEqual(formatJobMeta(merged.pending[0], "mascots"), ["4 MP prop", "2048×2048"]);
+  assert.deepEqual(formatJobMeta(merged.running[0], "mascots"), ["精灵草稿", "E", "512×512", "39 帧"]);
+  assert.deepEqual(formatJobMeta(merged.pending[0], "mascots"), ["4 MP 道具", "2048×2048"]);
   assert.deepEqual(formatJobMeta(merged.pending[1], "mascots"), ["ComfyUI"]);
-  assert.equal(relativeTime(950, 1000), "50s ago");
-  assert.equal(relativeTime(995, 1000), "just now");
+  assert.equal(relativeTime(950, 1000), "50 秒前");
+  assert.equal(relativeTime(995, 1000), "刚刚");
 
   const idleSum = summarizeQueue({ running: [], pending: [], history: snapshot.history });
   assert.equal(idleSum.busy, false);
-  assert.equal(idleSum.label, "Queue · 1 failed");
-  assert.equal(idleSum.summary, "Idle");
+  assert.equal(idleSum.label, "队列 · 1 项失败");
+  assert.equal(idleSum.summary, "空闲");
 });
 
 test("ollama requests keep_alive: 0 when sharing the GPU with ComfyUI", async () => {
@@ -539,18 +539,20 @@ test("ollama requests keep_alive: 0 when sharing the GPU with ComfyUI", async ()
   assert.equal(writer.chatOptions({ type: "comfyui", freeVram: true }), undefined);
 
   const realFetch = globalThis.fetch;
+  const realLocation = globalThis.location;
+  globalThis.location = new URL("https://comfy.test/proxy/18189/h3take/editor");
   const bodies = [];
   let freed = false;
   let vramChecks = 0;
   globalThis.fetch = async (url, init = {}) => {
     const target = String(url);
-    if (target === "/queue") return new Response(JSON.stringify({ queue_running: [], queue_pending: [] }), { status: 200 });
-    if (target === "/system_stats") {
+    if (target === "https://comfy.test/proxy/18189/queue") return new Response(JSON.stringify({ queue_running: [], queue_pending: [] }), { status: 200 });
+    if (target === "https://comfy.test/proxy/18189/system_stats") {
       vramChecks += 1;
       const free = vramChecks === 1 ? 1024 * 1024 * 1024 : 8 * 1024 * 1024 * 1024;
       return new Response(JSON.stringify({ devices: [{ type: "cuda", vram_free: free }] }), { status: 200 });
     }
-    if (target === "/free") {
+    if (target === "https://comfy.test/proxy/18189/free") {
       freed = true;
       return new Response("{}", { status: 200 });
     }
@@ -575,6 +577,7 @@ test("ollama requests keep_alive: 0 when sharing the GPU with ComfyUI", async ()
     assert.equal("keep_alive" in bodies[1], false);
   } finally {
     globalThis.fetch = realFetch;
+    globalThis.location = realLocation;
   }
 });
 
@@ -774,6 +777,7 @@ test("RefMod helpers format labels, sidecar preview URLs and addRefmodMember cre
     toast: (msg) => { lastToast = msg; },
     undoAction: { label: "Undo" },
   });
+  c.serverURL = (path) => "/proxy/18189" + path;
   functions(c, ["refmodLabel", "refmodFolder", "refmodPreviewUrl", "uniqueCastName", "addRefmodMember"]);
 
   assert.equal(c.refmodLabel("Fenka.safetensors"), "Fenka");
@@ -782,7 +786,7 @@ test("RefMod helpers format labels, sidecar preview URLs and addRefmodMember cre
   assert.equal(c.refmodFolder("Fenka.safetensors"), "");
   assert.equal(
     c.refmodPreviewUrl("sub/Sarah.safetensors"),
-    "/h3take/api/refmods/preview?file=sub%2FSarah.safetensors&v=1700000200",
+    "/proxy/18189/h3take/api/refmods/preview?file=sub%2FSarah.safetensors&v=1700000200",
   );
   assert.equal(c.refmodPreviewUrl("Plain.safetensors"), null);
 
@@ -793,7 +797,7 @@ test("RefMod helpers format labels, sidecar preview URLs and addRefmodMember cre
   assert.equal(state.person, first.id);
   assert.equal(state.clip, null);
   assert.equal(shownPanel, "inspector");
-  assert.equal(lastToast, "Fenka 2 added to Cast.");
+  assert.equal(lastToast, "Fenka 2已添加到角色库。");
 
   // Adding a subfolder RefMod uses its file stem
   const second = c.addRefmodMember("sub/Sarah.safetensors");
@@ -920,6 +924,8 @@ test("writer.cleanCastDescription sanitizes model prose and describeCast require
 
   // Mock ComfyUI vision call: uploads image, submits graph with LoadImage wired into TextGenerateV2, returns cleaned description
   const originalFetch = globalThis.fetch;
+  const originalLocation = globalThis.location;
+  globalThis.location = new URL("https://comfy.test/proxy/18189/h3take/editor");
   let uploadedCount = 0;
   let promptGraph = null;
   globalThis.fetch = async (url, options = {}) => {
@@ -983,6 +989,7 @@ test("writer.cleanCastDescription sanitizes model prose and describeCast require
     assert.equal(promptCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;
+    globalThis.location = originalLocation;
   }
 });
 

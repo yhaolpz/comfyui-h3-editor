@@ -12,8 +12,8 @@ function openEditor() {
   const frame = document.createElement("iframe");
   frame.id = FRAME_ID;
   // A unique address each time, so a browser can never reuse an editor page from before an update.
-  frame.src = "/h3take/editor?open=" + Date.now();
-  frame.title = "H3 Editor";
+  frame.src = api.fileURL("/h3take/editor?open=" + Date.now());
+  frame.title = "分镜与剪辑";
   frame.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:10000;background:#1b1e23";
   document.body.appendChild(frame);
 }
@@ -23,23 +23,27 @@ function openEditor() {
 api.addEventListener("h3take_project", () => {});
 
 window.addEventListener("message", (event) => {
-  if (event.origin === location.origin && event.data === "h3-editor-close") closeEditor();
+  const frame = document.getElementById(FRAME_ID);
+  if (frame && event.source === frame.contentWindow && event.origin === location.origin && event.data === "h3-editor-close") closeEditor();
 });
 
 app.registerExtension({
   name: "h3take.editor",
-  commands: [{ id: "H3Take.OpenEditor", label: "Open H3 Editor", icon: "pi pi-video", function: openEditor }],
+  commands: [{ id: "H3Take.OpenEditor", label: "打开分镜与剪辑", icon: "pi pi-video", function: openEditor }],
   menuCommands: [{ path: ["View"], commands: ["H3Take.OpenEditor"] }],
-  setup() {
+  async setup() {
+    // Ahab includes an embedded entry next to its other tools.
+    const extensions = await api.fetchApi("/extensions").then((response) => response.json()).catch(() => []);
+    if (Array.isArray(extensions) && extensions.some((path) => path.endsWith("/short_drama_workbench/author-sidebar.js"))) return;
     app.extensionManager?.registerSidebarTab?.({
       id: "h3-editor",
       icon: "pi pi-video",
-      title: "H3 Editor",
-      tooltip: "Open H3 Editor",
+      title: "分镜与剪辑",
+      tooltip: "打开分镜与剪辑",
       type: "custom",
       render(element) {
         const button = document.createElement("button");
-        button.textContent = "Open H3 Editor";
+        button.textContent = "打开分镜与剪辑";
         button.style.cssText = "margin:16px;padding:10px 16px;border-radius:6px;border:0;cursor:pointer;background:#e0a24a;color:#1b1e23;font:600 14px system-ui";
         button.addEventListener("click", openEditor);
         element.replaceChildren(button);
