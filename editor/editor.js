@@ -9484,7 +9484,7 @@ async function addSoundFiles(files, atFrame = null) {
       save();
       selectSound(lastSound.id);
       toast(list.length === 1
-        ? lastSound.name + "已加入时间线的音轨 " + (lastSound.lane + 2) + ". Drag it to move it, and its ends to trim it."
+        ? lastSound.name + "已加入音轨 " + (lastSound.lane + 2) + "。拖动音频可移动，拖动两端可裁切。"
         : "已添加" + list.length + "段音频到时间线。");
     }
   } catch (error) {
@@ -12807,7 +12807,7 @@ function bindBlock(block, item, clip) {
 function splitAtPlayhead() {
   const item = itemAt(state.playhead);
   if (!item || state.playhead <= item.start || state.playhead >= itemEnd(item)) {
-    toast("Move the playhead over a clip to split it.");
+    toast("把播放头移到片段内再分割。");
     return;
   }
   checkpoint();
@@ -12836,7 +12836,7 @@ function removeSelected() {
     return;
   }
   if (!state.item) {
-    toast("Select a clip or a gap on the timeline first.");
+    toast("请先选中时间线上的片段或空隙。");
     return;
   }
   checkpoint();
@@ -14280,18 +14280,18 @@ function runningTime(frames) {
 function sinceChange(when) {
   if (!when) return "";
   const gone = Math.max(0, Date.now() / 1000 - when);
-  if (gone < 90) return "just now";
-  if (gone < 3600) return Math.round(gone / 60) + " min ago";
-  if (gone < 86400) return Math.round(gone / 3600) + " h ago";
-  if (gone < 86400 * 2) return "yesterday";
-  if (gone < 86400 * 14) return Math.floor(gone / 86400) + " days ago";
-  return new Date(when * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(gone > 86400 * 300 ? { year: "numeric" } : {}) });
+  if (gone < 90) return "刚刚";
+  if (gone < 3600) return Math.round(gone / 60) + " 分钟前";
+  if (gone < 86400) return Math.round(gone / 3600) + " 小时前";
+  if (gone < 86400 * 2) return "昨天";
+  if (gone < 86400 * 14) return Math.floor(gone / 86400) + " 天前";
+  return new Date(when * 1000).toLocaleDateString("zh-CN", { day: "numeric", month: "short", ...(gone > 86400 * 300 ? { year: "numeric" } : {}) });
 }
 
 function projectFacts(card) {
   const facts = [card.format || "16:9"];
-  if (card.clips) facts.push(card.clips + (card.clips === 1 ? " clip" : " clips"), runningTime(card.frames || 0));
-  else facts.push("No clips yet");
+  if (card.clips) facts.push(card.clips + " 个片段", runningTime(card.frames || 0));
+  else facts.push("暂无片段");
   return facts;
 }
 
@@ -14326,12 +14326,12 @@ function projectRow(folder, index) {
   const facts = document.createElement("span");
   facts.className = "project-facts";
   for (const fact of projectFacts(card)) facts.append(Object.assign(document.createElement("span"), { textContent: fact }));
-  if (card.rendering) facts.append(Object.assign(document.createElement("span"), { className: "project-live", textContent: "Rendering" }));
+  if (card.rendering) facts.append(Object.assign(document.createElement("span"), { className: "project-live", textContent: "生成中" }));
   text.append(title, facts);
   const when = Object.assign(document.createElement("span"), { className: "project-when", textContent: sinceChange(card.changed) });
   row.append(shot, text, when);
-  row.setAttribute("aria-label", [titleOf(folder), current ? "open now" : "", ...projectFacts(card), card.rendering ? "rendering" : "",
-    when.textContent ? "changed " + when.textContent : ""].filter(Boolean).join(", "));
+  row.setAttribute("aria-label", [titleOf(folder), current ? "当前项目" : "", ...projectFacts(card), card.rendering ? "生成中" : "",
+    when.textContent ? "更新于" + when.textContent : ""].filter(Boolean).join("，"));
   return row;
 }
 
@@ -14355,8 +14355,8 @@ function fillProjects(keep = null) {
   projectPick.shown = typed ? all.filter((folder) => titleOf(folder).toLowerCase().includes(typed) || folder.toLowerCase().includes(typed)) : all;
   const rows = projectPick.shown.map(projectRow);
   $("projectRows").replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement("p"), { className: "project-none",
-    textContent: "No project has that in its name." })]));
-  $("projectCount").textContent = typed ? projectPick.shown.length + " of " + all.length : all.length + (all.length === 1 ? " project" : " projects");
+    textContent: "没有匹配的项目。" })]));
+  $("projectCount").textContent = typed ? "找到 " + projectPick.shown.length + " 个，共 " + all.length + " 个项目" : all.length + " 个项目";
   projectPick.drawn = projectsRead();
   const marked = projectPick.shown.indexOf(keep || (typed ? null : state.folder));
   markProject(Math.max(0, marked), !keep);
@@ -14690,7 +14690,9 @@ $("creatorForm").addEventListener("submit", async (event) => {
   };
   if (!/[\p{L}\p{N}]/u.test(name)) return bad("请输入包含字母、数字或中文的名称。");
   const folder = Array.from(name.replace(/[^\p{L}\p{N} _-]/gu, "").trim().replaceAll(" ", "_")).slice(0, 64).join("");
-  if ((state.projects || []).some((known) => known.toLowerCase() === folder.toLowerCase())) return bad("There is already a project called " + folder.replaceAll("_", " ") + ". Pick another name.");
+  if ((state.projects || []).some((known) => known.toLowerCase() === folder.toLowerCase())) {
+    return bad("已存在名为「" + folder.replaceAll("_", " ") + "」的项目，请换一个名称。");
+  }
   $("creatorGo").disabled = true;
   try {
     const choice = $("creatorFormat").value;
@@ -15204,10 +15206,10 @@ async function openExporter() {
   }
   const full = [plan.width, plan.height];
   const even = (side, scale) => Math.max(2, 2 * Math.round((side * scale) / 2));
-  $("exporterScale").replaceChildren(...[[1, "As rendered"], [0.75, "Three quarters"], [0.5, "Half"]].map(([scale, label]) => {
+  $("exporterScale").replaceChildren(...[[1, "原始尺寸"], [0.75, "75%"], [0.5, "50%"]].map(([scale, label]) => {
     const option = document.createElement("option");
     option.value = String(scale);
-    option.textContent = label + ", " + even(full[0], scale) + " x " + even(full[1], scale);
+    option.textContent = label + " · " + even(full[0], scale) + " × " + even(full[1], scale);
     return option;
   }));
   const scope = $("exporterSpan");
@@ -15217,11 +15219,11 @@ async function openExporter() {
   scope.onchange = () => {
     const current = scope.value === "range" ? markedPlan : plan;
     const notes = [];
-    if (current.drafts) notes.push(current.drafts + (current.drafts === 1 ? " clip is still a draft." : " clips are still drafts."));
-    if (current.missing) notes.push(current.missing + (current.missing === 1 ? " clip has no rendered picture." : " clips have no rendered picture."));
-    if (current.gaps) notes.push(current.gaps + (current.gaps === 1 ? " gap in the picture." : " gaps in the picture."));
-    if (current.effects_stale) notes.push("Some effects were rendered before the picture below changed.");
-    $("exporterSummary").textContent = timecode(current.frames) + " (" + current.seconds + " seconds), " + current.clips + (current.clips === 1 ? " clip" : " clips") + ", with sound, as an MP4.";
+    if (current.drafts) notes.push(current.drafts + " 个片段仍是草稿。");
+    if (current.missing) notes.push(current.missing + " 个片段尚未生成画面。");
+    if (current.gaps) notes.push("画面中有 " + current.gaps + " 处空隙。");
+    if (current.effects_stale) notes.push("底层画面已变更，部分视效仍使用变更前的画面。");
+    $("exporterSummary").textContent = timecode(current.frames) + "（" + current.seconds + " 秒） · " + current.clips + " 个片段 · 带声音的 MP4";
     $("exporterNotes").replaceChildren(...notes.map((text) => {
       const li = document.createElement("li");
       li.textContent = text;
@@ -15232,7 +15234,7 @@ async function openExporter() {
   scope.dataset.range = JSON.stringify(span);
   $("exporterName").value = state.folder;
   try { $("exporterDownload").checked = localStorage.getItem("h3take.export.download") !== "no"; } catch (_) {}
-  result.textContent = "It is saved in ComfyUI's output folder, under " + "h3take_projects/" + state.folder + "/exports.";
+  result.textContent = "保存到 ComfyUI 输出目录下的 h3take_projects/" + state.folder + "/exports。";
   result.classList.remove("bad");
   $("exporterLink").hidden = true;
   go.disabled = false;
@@ -15260,7 +15262,7 @@ async function runExport() {
     link.setAttribute("download", made.filename);
     link.hidden = false;
     link.textContent = download ? "重新下载" : "下载";
-    result.textContent = "Saved " + made.filename + ", " + megabytes(made.bytes) + ", in " + made.subfolder + " of ComfyUI's output folder.";
+    result.textContent = "已保存 " + made.filename + "（" + megabytes(made.bytes) + "）到 ComfyUI 输出目录下的 " + made.subfolder + "。";
     if (download) link.click();
   } catch (error) {
     result.classList.add("bad");
