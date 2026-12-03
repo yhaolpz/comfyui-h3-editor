@@ -13216,6 +13216,9 @@ function openContextMenu(found, x, y, host, keyboard = false) {
 // Fields keep native text editing. A secondary press on a ruler, handle or clip must not begin a drag.
 const nativeContext = "input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range]), textarea, [contenteditable]:not([contenteditable=false])";
 document.addEventListener("pointerdown", event => {
+  // The right button can still be held when the menu opens. Dismiss on the next outside press.
+  const menu = $("contextMenu");
+  if (menu.matches(":popover-open") && !menu.contains(event.target)) menu.hidePopover();
   if (event.button === 2 && state.project && !event.target.closest(nativeContext)) event.stopPropagation();
 }, true);
 
