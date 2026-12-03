@@ -1236,7 +1236,7 @@ function renderCast() {
   const list = $("cast");
   const cast = state.project.cast || [];
   if (!cast.length) {
-    list.innerHTML = '<p class="empty">Add a picture of a person or place to keep them the same across clips, or a voice for a narrator.</p>';
+    list.innerHTML = '<p class="empty">添加角色、场景图片，或添加旁白参考音频。</p>';
     list.style.display = "block";
     return;
   }
@@ -3852,7 +3852,7 @@ function renderBin() {
   const bins = state.project.bins || [];
   $("clipCount").textContent = clips.length ? String(clips.length) : "";
   if (!clips.length && !bins.length) {
-    list.innerHTML = '<p class="empty">Add a clip, describe the shot, and render a draft.</p>';
+    list.innerHTML = '<p class="empty">新建片段，填写镜头描述，即可渲染草稿。</p>';
     return;
   }
   const filed = new Set(bins.map((b) => b.id));
@@ -6298,7 +6298,7 @@ function drawInspector() {
   const tabs = [];
   if (person) tabs.push(["shot", "Cast member"]);
   else if (bin) tabs.push(["shot", "Bin"]);
-  else if (sound) tabs.push(["shot", "Sound"]);
+  else if (sound) tabs.push(["shot", "声音"]);
   else if (clip && clip.kind === "footage") tabs.push(["shot", "Footage"], ["takes", "Takes", clip.takes.length]);
   else if (clip) tabs.push(["shot", "Shot"], ["takes", "Takes", clip.takes.length]);
   if (placed) tabs.push(["timeline", "Timeline"]);
@@ -7878,7 +7878,7 @@ function drawMotionReport(panel, report) {
   const mCount = (report.motion_clips || []).length;
   const cCount = (report.caches || []).length;
   sub.textContent = mCount + "个动作迁移片段" + (mCount === 1 ? "" : "s")
-    + " · " + cCount + "个缓存文件" + (cCount === 1 ? "" : "s");
+    + " · " + cCount + " 个缓存文件";
   headTitle.append(h2, sub);
 
   const headActions = document.createElement("div");
@@ -8933,7 +8933,7 @@ const soundPlayers = new Map();
 const trackMix = new Map();
 const trackDisplay = new Map();
 let audioTrackMode = null;
-const trackName = track => track ? "Sound " + (track + 1) : "Sound";
+const trackName = track => track ? "音轨 " + (track + 1) : "声音";
 const trackRow = track => state.project?.audio_tracks?.[track];
 const audioDb = gain => gain > 0 ? Math.max(-60, 20 * Math.log10(gain)) : -60;
 const audioGain = db => db <= -60 ? 0 : Number(Math.min(2, 10 ** (db / 20)).toFixed(6));
@@ -9525,7 +9525,7 @@ function renderSoundPanel(panel, sound) {
   const volumeTitle = document.createElement("span");
   volumeTitle.textContent = "音量";
   volume.append(volumeTitle);
-  const lanes = [...Array(SOUND_LANES).keys()].map((n) => [String(n), "Sound " + (n + 2)]);
+  const lanes = [...Array(SOUND_LANES).keys()].map((n) => [String(n), "音轨 " + (n + 2)]);
   const lane = choice("轨道", lanes, String(sound.lane || 0), (value) => {
     live().lane = Number(value);
     renderTimeline();
@@ -12717,7 +12717,7 @@ function updateClock() {
   frames.className = "frames-part";
   frames.textContent = now.slice(-3);
   $("time").replaceChildren(now.slice(0, -3), frames);
-  $("total").textContent = "of " + timecode(viewEnd());
+  $("total").textContent = "总时长 " + timecode(viewEnd());
   drawNotes();
 }
 
@@ -13701,7 +13701,7 @@ function showPicture() {
     front.classList.remove("show");
     back.classList.remove("show");
     if (item) slate.textContent = jobFor(item.clip) ? "" : "This clip has not been rendered yet. Select it and press Render draft.";
-    else slate.textContent = state.project.clips.length ? "" : "Press New clip, describe the shot, and render a draft.";
+    else slate.textContent = state.project.clips.length ? "" : "新建片段并填写镜头描述，即可在这里预览草稿。";
   }
   showLive(job);
   placePlayhead();
@@ -14135,7 +14135,7 @@ function onMessage({ type, data }) {
     renderInspector();
   }
   if (type === "executing" && data.node) {
-    const vosr = job.upscaler === "vosr2" && { "31": "Loading VOSR2", "19": "Upscaling frames" }[data.node];
+    const vosr = job.upscaler === "vosr2" && { "31": "正在加载 VOSR2", "19": "正在放大画面" }[data.node];
     job.node = String(data.node);
     job.stage = vosr || localizedStageForNode(data.node) || job.stage;
     if (!isSteppedNode(data.node)) job.max = 0;
